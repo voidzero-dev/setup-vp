@@ -15,7 +15,7 @@ import { getCommandOutput, run } from "../ci/process.js";
 import { parseRunInstall, runInstall } from "../ci/run-install.js";
 import { parseInstalledVpVersion } from "../ci/version.js";
 import { ENV_CURRENT_ARGS, readEnvCurrent } from "../ci/env-current.js";
-import { logInfo, logWarning, prependPath, setVariable } from "./commands.js";
+import { logError, logInfo, logWarning, prependPath, setVariable } from "./commands.js";
 import { installVitePlus } from "./install-viteplus.js";
 import { parseAzureInputs, resolveProjectDirFromInputs } from "./inputs.js";
 
@@ -243,7 +243,7 @@ export async function main(phase: string): Promise<void> {
     await runFinalize();
     return;
   }
-  fail(`invalid phase "${String(phase)}"; expected "prepare" or "finalize"`);
+  fail(`invalid phase "${phase}"; expected "prepare" or "finalize"`, logError);
 }
 
 export function isEntrypoint(argvPath = process.argv[1], moduleUrl = import.meta.url): boolean {
@@ -253,7 +253,7 @@ export function isEntrypoint(argvPath = process.argv[1], moduleUrl = import.meta
 if (isEntrypoint()) {
   const phase = process.argv[2];
   if (!phase) {
-    fail('missing phase argument; expected "prepare" or "finalize"');
+    fail('missing phase argument; expected "prepare" or "finalize"', logError);
   }
-  await main(phase).catch(fail);
+  await main(phase).catch((error: unknown) => fail(error, logError));
 }
