@@ -20,9 +20,6 @@ const workflow: {
 } = parseYaml(
   readFileSync(new URL("../../.github/workflows/circleci-e2e.yml", import.meta.url), "utf8"),
 );
-const gitlabWorkflow: { jobs: { "gitlab-e2e": { if: string } } } = parseYaml(
-  readFileSync(new URL("../../.github/workflows/gitlab-e2e.yml", import.meta.url), "utf8"),
-);
 const steps = workflow.jobs["circleci-e2e"].steps;
 const parameters = steps.find((step) => step.id === "parameters")!;
 const trigger = steps.find((step) => step.id === "trigger")!;
@@ -138,14 +135,19 @@ printf '%s\\n' "$MOCK_RESPONSE"
 }
 
 describe("CircleCI E2E requests", () => {
-  it("accepts the same events as the GitLab E2E and never runs PR files", () => {
+  it("accepts manual runs on main and labels on same-repository PRs without running PR files", () => {
     expect(workflow.on.pull_request).toEqual({ branches: ["main"], types: ["labeled"] });
     expect(Object.keys(workflow.on.workflow_dispatch.inputs)).toEqual([
       "pull_request",
       "setup_ref",
     ]);
     expect(Object.keys(workflow.jobs)).toEqual(["circleci-e2e"]);
-    expect(workflow.jobs["circleci-e2e"].if).toBe(gitlabWorkflow.jobs["gitlab-e2e"].if);
+    expect(workflow.jobs["circleci-e2e"].if.replaceAll(/\s+/g, " ")).toBe(
+      "(github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || " +
+        "(github.event_name == 'pull_request' && github.event.action == 'labeled' && " +
+        "github.event.label.name == 'run-e2e' && " +
+        "github.event.pull_request.head.repo.full_name == github.repository)",
+    );
     expect(workflow.permissions).toEqual({ contents: "read", "pull-requests": "read" });
     expect(steps.every((step) => !step.uses && !step.run.includes("${{"))).toBe(true);
     expect(trigger.env).toEqual({
