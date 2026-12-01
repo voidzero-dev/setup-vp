@@ -9,9 +9,10 @@
       "addLabels": ["needs-bundle-rebuild"]
     },
     {
-      "description": "Group all Vite+ packages into a single PR; they are published together at the same version. vite-plus is the bundler, so its updates can change dist/ output. minimumReleaseAge and schedule keep @voidzero-dev/vite-plus-* (the vite catalog alias) on the same policy as vite-plus; the preset's generic npm rule would otherwise hold the alias behind a 3-day age gate and a Monday schedule.",
+      "description": "Update vite-plus and the vite catalog alias together, even when only one changes major version. The alias follows the bundled Vite version. Both updates can change dist/ and should be available as soon as a release is published.",
       "groupName": "vite-plus",
       "matchPackageNames": ["vite-plus", "@voidzero-dev/vite-plus-*"],
+      "separateMajorMinor": false,
       "updatePinnedDependencies": true,
       "addLabels": ["needs-bundle-rebuild"],
       "minimumReleaseAge": "0 days",
