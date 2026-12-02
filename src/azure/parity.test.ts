@@ -9,9 +9,11 @@ import { parseRunInstall } from "../ci/run-install.js";
 import { runPrepare, runFinalize } from "./index.js";
 import type { AzurePorts } from "./index.js";
 
-const directories: string[] = [];
+const directories: Array<string> = [];
 afterEach(() => {
-  for (const dir of directories.splice(0)) rmSync(dir, { recursive: true, force: true });
+  for (const dir of directories.splice(0)) {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 function fixture() {
   const root = mkdtempSync(path.join(tmpdir(), "setup-vp-azure-parity-"));
@@ -26,13 +28,13 @@ function fixture() {
     setupSfw: vi.fn<typeof setupSfw>().mockResolvedValue({ executable: "vp", sfw: false }),
     parseRunInstall,
     runInstall: vi.fn(),
-    getCommandOutput: vi.fn((_command: string, args: string[]): string | undefined =>
+    getCommandOutput: vi.fn((_command: string, args: Array<string>): string | undefined =>
       args[0] === "env" ? "{}" : "vp v0.3.1",
     ),
     run: vi.fn(),
     parseInstalledVpVersion: vi.fn(() => "0.3.1"),
     prependPath: vi.fn(),
-    setVariable: vi.fn(),
+    setVariable: vi.fn<AzurePorts["setVariable"]>(),
     logWarning: vi.fn(),
     logInfo: vi.fn(),
   } satisfies AzurePorts;
@@ -52,9 +54,9 @@ describe("Azure parity", () => {
         ...options,
         runInstall: (_url, installEnv) => {
           expect(installEnv.VP_SETUP_NODE_VERSION).toBe("22.18.0");
-          writeFileSync(installEnv.VP_SETUP_NODE_VERSION_FILE!, "22.18.0");
+          writeFileSync(installEnv.VP_SETUP_NODE_VERSION_FILE, "22.18.0");
           writeFileSync(
-            installEnv.SETUP_VP_DIRS_FILE!,
+            installEnv.SETUP_VP_DIRS_FILE,
             `data\t${data}\nbin\t${bin}\ncache\t/cache\nconfig\t/config\nstate\t/state\n`,
           );
           return 0;
@@ -131,7 +133,7 @@ describe("Azure parity", () => {
       { cwd: project },
     ]);
     expect(ports.runInstall.mock.invocationCallOrder[0]).toBeLessThan(
-      ports.getCommandOutput.mock.invocationCallOrder[envCurrent]!,
+      ports.getCommandOutput.mock.invocationCallOrder[envCurrent],
     );
     expect(ports.setVariable).toHaveBeenCalledWith("SETUP_VP_INSTALLED_NODE_VERSION", "22.15.0");
     expect(ports.setVariable).toHaveBeenCalledWith("SETUP_VP_PACKAGE_MANAGER_NAME", "yarn");
@@ -200,7 +202,9 @@ describe("Azure parity", () => {
     const target: NodeJS.ProcessEnv = { ...env, NODE_AUTH_TOKEN: "secret" };
 
     await runFinalize(target, ports);
-    if (target.NPM_CONFIG_USERCONFIG) directories.push(path.dirname(target.NPM_CONFIG_USERCONFIG));
+    if (target.NPM_CONFIG_USERCONFIG) {
+      directories.push(path.dirname(target.NPM_CONFIG_USERCONFIG));
+    }
 
     expect(target.NPM_CONFIG_USERCONFIG).toBeUndefined();
     expect(target.PNPM_CONFIG_USERCONFIG).toBeUndefined();
@@ -234,7 +238,9 @@ describe("Azure parity", () => {
     expect(ports.setVariable).toHaveBeenCalledWith("SETUP_VP_SFW_READY", "true");
     expect(ports.setVariable).toHaveBeenCalledWith(
       "SETUP_VP_SFW_CACHE_KEY",
-      expect.stringMatching(new RegExp(`^${SFW_VERSION.replaceAll(".", "\\.")}-sfw-free-`)),
+      expect.stringMatching(
+        new RegExp(`^${SFW_VERSION.replaceAll(".", String.raw`\.`)}-sfw-free-`),
+      ),
     );
   });
 

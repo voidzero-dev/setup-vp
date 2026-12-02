@@ -1,4 +1,5 @@
-import { spawn, spawnSync, type SpawnOptions, type SpawnSyncOptions } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import type { SpawnOptions, SpawnSyncOptions } from "node:child_process";
 import { accessSync, constants, statSync } from "node:fs";
 import path from "node:path";
 import { isWindows } from "./platform.js";
@@ -6,28 +7,31 @@ import { isWindows } from "./platform.js";
 const PATH_SEPARATOR_RE = /[\\/:]/;
 const QUOTED_PATH_RE = /^"(.*)"$/;
 
-export function run(command: string, args: string[], options: SpawnSyncOptions = {}): void {
+export function run(command: string, args: Array<string>, options: SpawnSyncOptions = {}): void {
   const result = spawnSync(command, args, { stdio: "inherit", ...options });
-  if (result.error) throw result.error;
-  if (result.status !== 0)
+  if (result.error) {
+    throw result.error;
+  }
+  if (result.status !== 0) {
     throw new Error(`${command} ${args.join(" ")} exited with code ${result.status ?? 1}`);
+  }
 }
 
 /** Stream logs without retaining unbounded dependency-install output in memory. */
 export function runWithOutput(
   command: string,
-  args: string[],
+  args: Array<string>,
   options: SpawnOptions = {},
 ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, { ...options, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
-    child.stdout!.on("data", (data: Buffer) => {
+    child.stdout.on("data", (data: Buffer) => {
       process.stdout.write(data);
       stdout = (stdout + data.toString()).slice(-4000);
     });
-    child.stderr!.on("data", (data: Buffer) => {
+    child.stderr.on("data", (data: Buffer) => {
       process.stderr.write(data);
       stderr = (stderr + data.toString()).slice(-4000);
     });
@@ -41,8 +45,9 @@ export function commandPath(
   command: string,
   env: NodeJS.ProcessEnv = process.env,
 ): string | undefined {
-  if (!command || command === "." || command === ".." || PATH_SEPARATOR_RE.test(command))
+  if (!command || command === "." || command === ".." || PATH_SEPARATOR_RE.test(command)) {
     return undefined;
+  }
 
   const windows = isWindows();
   const pathKey = windows
@@ -58,18 +63,26 @@ export function commandPath(
   for (const entry of searchPath.split(path.delimiter)) {
     const directory = windows ? entry.replace(QUOTED_PATH_RE, "$1") : entry;
     // Empty and relative entries can refer to attacker-controlled checkout files.
-    if (!path.isAbsolute(directory)) continue;
+    if (!path.isAbsolute(directory)) {
+      continue;
+    }
     // On Windows, isAbsolute also accepts drive-root-relative paths such as
     // \trusted. These change meaning when the install cwd is on another drive.
-    if (windows && path.parse(directory).root.length === 1) continue;
+    if (windows && path.parse(directory).root.length === 1) {
+      continue;
+    }
     try {
       // Filesystem identity covers case aliases and symlinks without assuming
       // that all volumes on the same operating system use the same case rules.
       const directoryStat = statSync(directory, { bigint: true });
-      if (directoryStat.dev === cwdStat.dev && directoryStat.ino === cwdStat.ino) continue;
+      if (directoryStat.dev === cwdStat.dev && directoryStat.ino === cwdStat.ino) {
+        continue;
+      }
 
       const candidate = path.join(directory, filename);
-      if (!statSync(candidate).isFile()) continue;
+      if (!statSync(candidate).isFile()) {
+        continue;
+      }
       accessSync(candidate, accessMode);
       return candidate;
     } catch {
@@ -81,7 +94,7 @@ export function commandPath(
 
 export function getCommandOutput(
   command: string,
-  args: string[],
+  args: Array<string>,
   options?: { cwd?: string },
 ): string | undefined {
   const result = spawnSync(command, args, {
@@ -89,6 +102,8 @@ export function getCommandOutput(
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
   });
-  if (result.status === 0) return result.stdout.trim();
+  if (result.status === 0) {
+    return result.stdout.trim();
+  }
   return undefined;
 }

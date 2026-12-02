@@ -57,13 +57,14 @@ function fixture() {
     },
   };
   const env = { BUILD_RUN_ID: "42" };
-  const execute = (step: { with: { script: string } }): Promise<void> =>
-    runInNewContext(`(async () => {\n${step.with.script}\n})()`, {
+  const execute = async (step: { with: { script: string } }): Promise<void> => {
+    await runInNewContext(`(async () => {\n${step.with.script}\n})()`, {
       github,
       context,
       core,
       process: { env },
     });
+  };
   return { context, run, env, pr, github, outputs, execute };
 }
 
@@ -72,14 +73,16 @@ it("identifies the PR and exact build commit in the run name", () => {
     "Rebuild PR #${{ github.event.pull_request.number }} at ${{ github.event.pull_request.head.sha }}",
   );
   expect(validation.id).toBe("request");
-  const prepare = publisher.jobs.publish.steps.find(
-    (step: { id?: string }) => step.id === "prepare",
+  expect(publisher.jobs.publish.steps).toContainEqual(
+    expect.objectContaining({
+      id: "prepare",
+      env: {
+        PR_NUMBER: "${{ steps.request.outputs.pr-number }}",
+        PR_BRANCH: "${{ steps.request.outputs.branch }}",
+        PR_HEAD_SHA: "${{ steps.request.outputs.head-sha }}",
+      },
+    }),
   );
-  expect(prepare.env).toEqual({
-    PR_NUMBER: "${{ steps.request.outputs.pr-number }}",
-    PR_BRANCH: "${{ steps.request.outputs.branch }}",
-    PR_HEAD_SHA: "${{ steps.request.outputs.head-sha }}",
-  });
 });
 
 describe("bundle build provenance", () => {
@@ -176,17 +179,29 @@ describe("bundle build provenance", () => {
     "skips after a change to the PR's %s",
     async (change) => {
       const f = fixture();
-      if (change === "commit") f.pr.head.sha = trustedSha;
-      if (change === "fork") f.pr.head.repo.full_name = "fork/setup-vp";
-      if (change === "base repository") f.pr.base.repo.full_name = "other/setup-vp";
-      if (change === "branch") f.pr.head.ref = "other-branch";
+      if (change === "commit") {
+        f.pr.head.sha = trustedSha;
+      }
+      if (change === "fork") {
+        f.pr.head.repo.full_name = "fork/setup-vp";
+      }
+      if (change === "base repository") {
+        f.pr.base.repo.full_name = "other/setup-vp";
+      }
+      if (change === "branch") {
+        f.pr.head.ref = "other-branch";
+      }
       if (change === "default branch") {
         f.pr.head.ref = "main";
         f.pr.base.ref = "release";
         f.run.head_branch = "main";
       }
-      if (change === "closed") f.pr.state = "closed";
-      if (change === "label") f.pr.labels = [];
+      if (change === "closed") {
+        f.pr.state = "closed";
+      }
+      if (change === "label") {
+        f.pr.labels = [];
+      }
       await f.execute(validation);
       expect(f.outputs).toEqual({});
     },

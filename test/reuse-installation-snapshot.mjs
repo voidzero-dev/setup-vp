@@ -5,7 +5,9 @@ import { join } from "node:path";
 // Compare the immutable version tree, including dependency links. Runtime and
 // configuration files outside this tree can change during normal setup.
 const directory = process.argv[2];
-if (!directory) throw new Error("Expected an installed version directory");
+if (!directory) {
+  throw new Error("Expected an installed version directory");
+}
 const root = realpathSync(directory);
 const entries = [];
 function visit(relative) {
@@ -14,7 +16,9 @@ function visit(relative) {
   if (stat.isSymbolicLink()) {
     entries.push([relative, "link", readlinkSync(path)]);
   } else if (stat.isDirectory()) {
-    for (const name of readdirSync(path).sort()) visit(join(relative, name));
+    for (const name of readdirSync(path).sort()) {
+      visit(join(relative, name));
+    }
   } else if (stat.isFile()) {
     entries.push([
       relative,

@@ -17,16 +17,20 @@ vi.mock("@actions/core", () => ({
 
 // Preserve the real node:fs and override only what these tests drive, matching
 // utils.test.ts.
-vi.mock("node:fs", async () => ({
-  ...(await vi.importActual<typeof import("node:fs")>("node:fs")),
+vi.mock(import("node:fs"), async (importOriginal) => ({
+  ...(await importOriginal()),
   readFileSync: vi.fn(),
   readdirSync: vi.fn(),
   existsSync: vi.fn(),
 }));
 
+const readDirectory = vi.mocked<(dir: string) => Array<string>>(readdirSync);
+
 function lock(filename: string, type: LockFileType, content: string): LockFileInfo {
   vi.mocked(readFileSync).mockImplementation((path) => {
-    if (path === join("/repo", filename)) return content;
+    if (path === join("/repo", filename)) {
+      return content;
+    }
     throw new Error(`ENOENT: ${String(path)}`);
   });
   return { filename, type, path: join("/repo", filename) };
@@ -348,24 +352,24 @@ describe("tryResolveVitePlusVersionFromLockfile", () => {
   });
 
   it("auto-detects the lockfile in the project dir and resolves the version", () => {
-    vi.mocked(readdirSync).mockReturnValue(["package.json", "pnpm-lock.yaml"] as never);
+    readDirectory.mockReturnValue(["package.json", "pnpm-lock.yaml"]);
     vi.mocked(readFileSync).mockReturnValue(
-      ["packages:", "  vite-plus@0.2.0:", "    resolution: {integrity: x}", ""].join("\n") as never,
+      ["packages:", "  vite-plus@0.2.0:", "    resolution: {integrity: x}", ""].join("\n"),
     );
 
     expect(tryResolveVitePlusVersionFromLockfile("/repo")).toBe("0.2.0");
   });
 
   it("returns undefined when no lockfile is present", () => {
-    vi.mocked(readdirSync).mockReturnValue(["package.json"] as never);
+    readDirectory.mockReturnValue(["package.json"]);
 
     expect(tryResolveVitePlusVersionFromLockfile("/repo")).toBeUndefined();
   });
 
   it("searches upward to the workspace root for a monorepo package's lockfile", () => {
     // Lockfile lives at the repo root; the working-directory is a subpackage.
-    vi.mocked(readdirSync).mockImplementation(
-      (dir) => (normalize(String(dir)) === normalize("/repo") ? ["pnpm-lock.yaml"] : []) as never,
+    readDirectory.mockImplementation((dir) =>
+      normalize(String(dir)) === normalize("/repo") ? ["pnpm-lock.yaml"] : [],
     );
     vi.mocked(readFileSync).mockImplementation((p) => {
       if (p === join("/repo", "pnpm-lock.yaml")) {
@@ -377,7 +381,7 @@ describe("tryResolveVitePlusVersionFromLockfile", () => {
           "        specifier: ^0.2.0",
           "        version: 0.2.0",
           "",
-        ].join("\n") as never;
+        ].join("\n");
       }
       throw new Error(`ENOENT: ${String(p)}`);
     });
@@ -386,20 +390,20 @@ describe("tryResolveVitePlusVersionFromLockfile", () => {
   });
 
   it("logs at debug and returns undefined for a binary bun.lockb", () => {
-    vi.mocked(readdirSync).mockReturnValue(["bun.lockb"] as never);
+    readDirectory.mockReturnValue(["bun.lockb"]);
 
     expect(tryResolveVitePlusVersionFromLockfile("/repo")).toBeUndefined();
     expect(debug).toHaveBeenCalledWith(expect.stringMatching(/bun\.lockb.*binary/s));
   });
 
   it("prefers a readable text bun.lock beside a binary bun.lockb", () => {
-    vi.mocked(readdirSync).mockReturnValue(["bun.lockb", "bun.lock"] as never);
+    readDirectory.mockReturnValue(["bun.lockb", "bun.lock"]);
     vi.mocked(existsSync).mockImplementation((p) => p === join("/repo", "bun.lock"));
     vi.mocked(readFileSync).mockImplementation((p) => {
       if (p === join("/repo", "bun.lock")) {
         return JSON.stringify({
           packages: { "vite-plus": ["vite-plus@0.2.0", "", {}, "sha512-x"] },
-        }) as never;
+        });
       }
       throw new Error(`ENOENT: ${String(p)}`);
     });

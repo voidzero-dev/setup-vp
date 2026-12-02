@@ -18,7 +18,7 @@ function writeDirsFile(env: Record<string, string>, bin: string): void {
 
 describe("installVitePlus", () => {
   it("uses PowerShell installers on Windows and bash installers on Unix", async () => {
-    const calls: NodeJS.Platform[] = [];
+    const calls: Array<NodeJS.Platform> = [];
     const runInstall = vi.fn(
       (_url: string, env: Record<string, string>, platform: NodeJS.Platform = process.platform) => {
         calls.push(platform);
@@ -55,7 +55,7 @@ describe("installVitePlus", () => {
   it("installs exact versions with the release-tag script before the latest script", async () => {
     // Fail every attempt so the full URL order is observable.
     const runInstall = vi.fn((_url: string, _env: Record<string, string>) => 1);
-    const warnings: string[] = [];
+    const warnings: Array<string> = [];
 
     await expect(
       installVitePlus("0.2.9", {
@@ -77,7 +77,7 @@ describe("installVitePlus", () => {
     expect(urls[1]).toContain("jsdelivr");
     expect(urls[4]).toBe("https://viteplus.dev/install.sh");
     expect(warnings.some((message) => message.includes("Falling back to the latest"))).toBe(true);
-    const installEnv = runInstall.mock.calls[0]?.[1] as Record<string, string>;
+    const installEnv = runInstall.mock.calls[0]?.[1];
     expect(installEnv.VP_VPDIRS_AWARE).toBeUndefined();
     expect(installEnv.SETUP_VP_DIRS_FILE).toBeUndefined();
   });
@@ -98,9 +98,7 @@ describe("installVitePlus", () => {
       logWarningFn: () => undefined,
     });
 
-    const installCalls = runInstall.mock.calls as unknown as Array<
-      [string, Record<string, string>, NodeJS.Platform?]
-    >;
+    const installCalls = runInstall.mock.calls;
     expect(installCalls[0]?.[1]?.VP_PR_VERSION).toBe(sha);
     expect(installCalls[0]?.[1]?.VP_VPDIRS_AWARE).toBe("1");
     expect(installCalls[0]?.[1]?.SETUP_VP_DIRS_FILE).toMatch(/setup-vp-dirs-.*\.txt$/);
@@ -135,7 +133,9 @@ describe("installVitePlus", () => {
   ])("fails when $version does not report valid VpDirs", async ({ version, output }) => {
     const prependPath = vi.fn();
     const runInstall = vi.fn((_url: string, env: Record<string, string>) => {
-      if (output !== undefined) writeFileSync(env.SETUP_VP_DIRS_FILE, output);
+      if (output !== undefined) {
+        writeFileSync(env.SETUP_VP_DIRS_FILE, output);
+      }
       return 0;
     });
 

@@ -1,5 +1,6 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from "vite-plus/test";
+import { assert, describe, it, expect, beforeEach, afterEach, vi } from "vite-plus/test";
 import { exec } from "@actions/exec";
+import type { ExecOptions } from "@actions/exec";
 import { addPath, exportVariable, warning } from "@actions/core";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -45,10 +46,28 @@ const baseInputs: Inputs = {
   scope: undefined,
 };
 
+const plan: ToolchainCachePlan = {
+  key: "test-cache",
+  version: "1.3.0",
+  nodeVersion: "22.23.1",
+  data: "/cached",
+  payload: "/cached/1.3.0",
+  runtime: "/cached/node",
+  paths: ["/cached/1.3.0", "/cached/node"],
+};
 const commitSha = "7d848b3da1987fa60b4cf18487fcc36a2a697e94";
 
-function writeDirsFile(options: unknown, bin: string, data = "/test/data"): void {
-  const dirsFile = (options as { env: Record<string, string> }).env.SETUP_VP_DIRS_FILE;
+function installerEnv(options: ExecOptions | undefined) {
+  assert.isDefined(options?.env, "Expected the installer to receive an environment");
+  return options.env;
+}
+
+function installerScript([, args]: Parameters<typeof exec>) {
+  return args?.[1];
+}
+
+function writeDirsFile(options: ExecOptions | undefined, bin: string, data = "/test/data"): void {
+  const dirsFile = installerEnv(options).SETUP_VP_DIRS_FILE;
   writeFileSync(
     dirsFile,
     [
@@ -63,8 +82,10 @@ function writeDirsFile(options: unknown, bin: string, data = "/test/data"): void
 
 function mockSuccessfulInstallOnce(): void {
   vi.mocked(exec).mockImplementationOnce(async (_command, _args, options) => {
-    const env = (options as { env: Record<string, string> }).env;
-    if (env.SETUP_VP_DIRS_FILE) writeDirsFile(options, "/test/data/bin");
+    const env = installerEnv(options);
+    if (env.SETUP_VP_DIRS_FILE) {
+      writeDirsFile(options, "/test/data/bin");
+    }
     return 0;
   });
 }
@@ -103,7 +124,7 @@ describe("installVitePlus", () => {
     vi.mocked(exec).mockImplementationOnce(async (_command, _args, options) => {
       expect(options?.cwd).toBe(process.cwd());
       expect(options?.env?.VP_SETUP_NODE_VERSION).toBe("22");
-      resultFile = options!.env!.VP_SETUP_NODE_VERSION_FILE!;
+      resultFile = installerEnv(options).VP_SETUP_NODE_VERSION_FILE;
       writeFileSync(resultFile, "22.23.1");
       writeDirsFile(options, "/test/data/bin");
       return 0;
@@ -116,7 +137,7 @@ describe("installVitePlus", () => {
 
   it("discards the Node result from a failed attempt", async () => {
     vi.mocked(exec).mockImplementationOnce(async (_command, _args, options) => {
-      writeFileSync(options!.env!.VP_SETUP_NODE_VERSION_FILE!, "22.23.1");
+      writeFileSync(installerEnv(options).VP_SETUP_NODE_VERSION_FILE, "22.23.1");
       return 1;
     });
     mockSuccessfulInstallOnce();
@@ -128,7 +149,7 @@ describe("installVitePlus", () => {
     writeFileSync(join(root, ".node-version"), "22.18.0");
     vi.mocked(exec).mockImplementationOnce(async (_command, _args, options) => {
       expect(options?.env?.VP_SETUP_NODE_VERSION).toBe("22.18.0");
-      writeFileSync(options!.env!.VP_SETUP_NODE_VERSION_FILE!, "22.18.0");
+      writeFileSync(installerEnv(options).VP_SETUP_NODE_VERSION_FILE, "22.18.0");
       writeDirsFile(options, "/test/data/bin");
       return 0;
     });
@@ -151,7 +172,6 @@ describe("installVitePlus", () => {
   });
 
   it("activates a validated cache without downloading a shell installer", async () => {
-    const plan = { version: "1.3.0" } as ToolchainCachePlan;
     vi.mocked(bootstrapToolchain).mockResolvedValue({ bin: "/cached/bin" });
     await installVitePlus({ ...baseInputs, version: plan.version }, plan);
     expect(bootstrapToolchain).toHaveBeenCalledWith(plan, expect.any(Object), expect.any(String));
@@ -162,8 +182,9 @@ describe("installVitePlus", () => {
   it.each([undefined, new Error("native setup failed")])(
     "falls back when native setup is unavailable (%s)",
     async (error) => {
-      const plan = { version: "1.3.0" } as ToolchainCachePlan;
-      if (error) vi.mocked(bootstrapToolchain).mockRejectedValue(error);
+      if (error) {
+        vi.mocked(bootstrapToolchain).mockRejectedValue(error);
+      }
       mockSuccessfulInstallOnce();
       await installVitePlus({ ...baseInputs, version: plan.version }, plan);
       expect(exec).toHaveBeenCalledOnce();
@@ -186,7 +207,10 @@ describe("installVitePlus", () => {
       vi.stubEnv("GITHUB_PATH", githubPath);
       vi.stubEnv("GITHUB_ENV", githubEnv);
       vi.stubEnv("PATH", [fallbackBin, "/system/bin", fallbackBin].join(delimiter));
-      const core = await vi.importActual<typeof import("@actions/core")>("@actions/core");
+      const core = await vi.importActual<{
+        addPath: typeof addPath;
+        exportVariable: typeof exportVariable;
+      }>("@actions/core");
       vi.mocked(addPath).mockImplementation(core.addPath);
       vi.mocked(exportVariable).mockImplementation(core.exportVariable);
       if (installation === "reused") {
@@ -223,11 +247,13 @@ describe("installVitePlus", () => {
     await installVitePlus({ ...baseInputs, version: "0.2.9" });
 
     expect(addPath).toHaveBeenCalledWith(join("/home/runner", ".vite-plus", "bin"));
-    const [_command, args, options] = vi.mocked(exec).mock.calls[0];
-    expect((args as string[])[1]).toContain(windows ? "[scriptblock]::Create" : "| bash");
-    expect((args as string[])[1]).not.toContain("VP_DUMP_DIRS");
-    expect((options as { env: Record<string, string> }).env.VP_VPDIRS_AWARE).toBeUndefined();
-    expect((options as { env: Record<string, string> }).env.SETUP_VP_DIRS_FILE).toBeUndefined();
+    const call = vi.mocked(exec).mock.calls[0];
+    const script = installerScript(call);
+    const env = installerEnv(call[2]);
+    expect(script).toContain(windows ? "[scriptblock]::Create" : "| bash");
+    expect(script).not.toContain("VP_DUMP_DIRS");
+    expect(env.VP_VPDIRS_AWARE).toBeUndefined();
+    expect(env.SETUP_VP_DIRS_FILE).toBeUndefined();
   });
 
   it("should use the installed version to resolve the latest dist-tag", async () => {
@@ -235,7 +261,7 @@ describe("installVitePlus", () => {
     vi.stubEnv("USERPROFILE", "/home/runner");
     vi.stubEnv("PATH", "/usr/bin");
     vi.mocked(exec).mockImplementationOnce(async (_command, _args, options) => {
-      const env = (options as { env: Record<string, string> }).env;
+      const env = installerEnv(options);
       writeFileSync(env.SETUP_VP_DIRS_FILE, "vp v0.2.9\n");
       return 0;
     });
@@ -252,7 +278,7 @@ describe("installVitePlus", () => {
   ])("should fail when $version does not report valid VpDirs", async ({ version, output }) => {
     vi.mocked(exec).mockImplementationOnce(async (_command, _args, options) => {
       if (output !== undefined) {
-        const env = (options as { env: Record<string, string> }).env;
+        const env = installerEnv(options);
         writeFileSync(env.SETUP_VP_DIRS_FILE, output);
       }
       return 0;
@@ -302,10 +328,10 @@ describe("installVitePlus", () => {
 
     expect(exec).toHaveBeenCalledTimes(2);
 
-    const primaryScript = (vi.mocked(exec).mock.calls[0][1] as string[])[1];
+    const primaryScript = installerScript(vi.mocked(exec).mock.calls[0]);
     expect(primaryScript).toContain(`https://viteplus.dev/install.${installerExtension}`);
 
-    const fallbackScript = (vi.mocked(exec).mock.calls[1][1] as string[])[1];
+    const fallbackScript = installerScript(vi.mocked(exec).mock.calls[1]);
     expect(fallbackScript).toContain(
       `https://raw.githubusercontent.com/voidzero-dev/vite-plus/main/packages/cli/install.${installerExtension}`,
     );
@@ -316,7 +342,7 @@ describe("installVitePlus", () => {
 
     await expect(installVitePlus(baseInputs)).rejects.toThrow();
 
-    const scripts = vi.mocked(exec).mock.calls.map((call) => (call[1] as string[])[1]);
+    const scripts = vi.mocked(exec).mock.calls.map(installerScript);
     expect(scripts).toHaveLength(4);
     expect(scripts[0]).toContain(`viteplus.dev/install.${installerExtension}`);
     expect(scripts[1]).toContain("raw.githubusercontent.com");
@@ -336,7 +362,7 @@ describe("installVitePlus", () => {
 
       await installVitePlus({ ...baseInputs, version });
 
-      const script = (vi.mocked(exec).mock.calls[0][1] as string[])[1];
+      const script = installerScript(vi.mocked(exec).mock.calls[0]);
       expect(script).toContain(
         `https://raw.githubusercontent.com/voidzero-dev/vite-plus/${ref}/packages/cli/install.${installerExtension}`,
       );
@@ -349,7 +375,7 @@ describe("installVitePlus", () => {
 
     await installVitePlus({ ...baseInputs, version: "0.2.9" });
 
-    const fallbackScript = (vi.mocked(exec).mock.calls[1][1] as string[])[1];
+    const fallbackScript = installerScript(vi.mocked(exec).mock.calls[1]);
     expect(fallbackScript).toContain(
       `https://cdn.jsdelivr.net/gh/voidzero-dev/vite-plus@v0.2.9/packages/cli/install.${installerExtension}`,
     );
@@ -369,7 +395,7 @@ describe("installVitePlus", () => {
 
     await installVitePlus({ ...baseInputs, version: "0.2.9" });
 
-    const scripts = vi.mocked(exec).mock.calls.map((call) => (call[1] as string[])[1]);
+    const scripts = vi.mocked(exec).mock.calls.map(installerScript);
     expect(scripts[0]).toContain("/v0.2.9/");
     expect(scripts[1]).toContain("jsdelivr");
     expect(scripts[2]).toContain("/v0.2.9/");
@@ -395,9 +421,9 @@ describe("installVitePlus", () => {
 
     await installVitePlus(baseInputs);
 
-    const [cmd, args] = vi.mocked(exec).mock.calls[0];
-    expect(cmd).toBe(windows ? "pwsh" : "bash");
-    const script = (args as string[])[1];
+    const call = vi.mocked(exec).mock.calls[0];
+    expect(call[0]).toBe(windows ? "pwsh" : "bash");
+    const script = installerScript(call);
     if (windows) {
       expect(script).toContain(". ([scriptblock]::Create((irm -TimeoutSec");
       expect(script).toContain("Join-Path $vpDir 'vp.exe'");
@@ -421,9 +447,9 @@ describe("installVitePlus", () => {
 
     await installVitePlus(baseInputs);
 
-    const options = vi.mocked(exec).mock.calls[0][2] as { env: Record<string, string> };
-    expect(options.env.VP_VPDIRS_AWARE).toBe("1");
-    expect(options.env.SETUP_VP_DIRS_FILE).toMatch(/setup-vp-dirs-.*\.txt$/);
+    const env = installerEnv(vi.mocked(exec).mock.calls[0][2]);
+    expect(env.VP_VPDIRS_AWARE).toBe("1");
+    expect(env.SETUP_VP_DIRS_FILE).toMatch(/setup-vp-dirs-.*\.txt$/);
   });
 
   it.each([
@@ -448,8 +474,8 @@ describe("installVitePlus", () => {
 
     await installVitePlus({ ...baseInputs, version });
 
-    const options = vi.mocked(exec).mock.calls[0][2] as { env: { [key: string]: string } };
-    expect(options.env.VP_PR_VERSION).toBe(expected);
+    const env = installerEnv(vi.mocked(exec).mock.calls[0][2]);
+    expect(env.VP_PR_VERSION).toBe(expected);
   });
 
   it.each([true, false, undefined])(
@@ -459,8 +485,8 @@ describe("installVitePlus", () => {
 
       await installVitePlus({ ...baseInputs, nodeManager });
 
-      const options = vi.mocked(exec).mock.calls[0][2] as { env: { [key: string]: string } };
-      expect(options.env.VP_NODE_MANAGER).toBeUndefined();
+      const env = installerEnv(vi.mocked(exec).mock.calls[0][2]);
+      expect(env.VP_NODE_MANAGER).toBeUndefined();
     },
   );
 });

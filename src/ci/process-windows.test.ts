@@ -1,3 +1,4 @@
+import type fsModule from "node:fs";
 import { accessSync, statSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -5,13 +6,13 @@ import { commandPath } from "./process.js";
 import { runInstall } from "./run-install.js";
 
 // Exercise Windows path rules on every host; native execution is covered separately.
-vi.mock("node:path", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("node:path")>();
+vi.mock(import("node:path"), async (importOriginal) => {
+  const actual = await importOriginal();
   return { ...actual, default: actual.win32 };
 });
 vi.mock("./platform.js", () => ({ isWindows: () => true }));
 vi.mock("node:fs", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("node:fs")>()),
+  ...(await importOriginal<typeof fsModule>()),
   accessSync: vi.fn(),
   statSync: vi.fn((file: string) => ({
     dev: 1n,

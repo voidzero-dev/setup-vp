@@ -1,5 +1,6 @@
+import { readFileIfExists } from "./fs.js";
 import { randomUUID } from "node:crypto";
-import { readFileSync, rmSync, statSync } from "node:fs";
+import { rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pkgPrNewCommitSha } from "./install-script-urls.js";
@@ -50,12 +51,16 @@ export function appendFallbackBinToPath(
 const EXACT_VERSION_RE = /^v?(\d+)\.(\d+)\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 
 export function supportsVitePlusDirs(version: string): boolean {
-  if (pkgPrNewCommitSha(version)) return true;
+  if (pkgPrNewCommitSha(version)) {
+    return true;
+  }
 
   const match = version.match(EXACT_VERSION_RE);
   // Dist-tags resolve during installation. Keep the probe enabled so the
   // installed version can decide whether missing VpDirs output is valid.
-  if (!match) return true;
+  if (!match) {
+    return true;
+  }
 
   const major = Number(match[1]);
   const minor = Number(match[2]);
@@ -71,17 +76,8 @@ export function removeVitePlusDirsFile(filePath: string): void {
 }
 
 export function readVitePlusDirs(filePath: string): VitePlusDirs | undefined {
-  const output = readVitePlusProbe(filePath);
+  const output = readFileIfExists(filePath);
   return output === undefined ? undefined : parseVitePlusDirs(output);
-}
-
-function readVitePlusProbe(filePath: string): string | undefined {
-  try {
-    return readFileSync(filePath, "utf8");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-    throw error;
-  }
 }
 
 export function resolveVitePlusBinDirs(
@@ -90,13 +86,17 @@ export function resolveVitePlusBinDirs(
   legacyBinDir: string,
 ): VitePlusBinDirs {
   if (!dirsFile) {
-    if (!supportsVitePlusDirs(requestedVersion)) return { bin: legacyBinDir };
+    if (!supportsVitePlusDirs(requestedVersion)) {
+      return { bin: legacyBinDir };
+    }
     throw new Error("Vite+ was installed successfully, but setup-vp could not resolve its VpDirs.");
   }
 
-  const output = readVitePlusProbe(dirsFile);
+  const output = readFileIfExists(dirsFile);
   const dirs = output === undefined ? undefined : parseVitePlusDirs(output);
-  if (dirs) return getVitePlusBinDirs(dirs);
+  if (dirs) {
+    return getVitePlusBinDirs(dirs);
+  }
 
   const hasKnownRequestedVersion =
     pkgPrNewCommitSha(requestedVersion) !== undefined || EXACT_VERSION_RE.test(requestedVersion);
@@ -115,10 +115,14 @@ export function parseVitePlusDirs(output: string): VitePlusDirs | undefined {
 
   for (const line of output.split(LINE_BREAK_RE)) {
     const separator = line.indexOf("\t");
-    if (separator < 1) continue;
+    if (separator < 1) {
+      continue;
+    }
     const key = line.slice(0, separator).replace(BOM_RE, "");
     const value = line.slice(separator + 1).trim();
-    if (value) dirs.set(key, value);
+    if (value) {
+      dirs.set(key, value);
+    }
   }
 
   const data = dirs.get("data");
@@ -126,7 +130,9 @@ export function parseVitePlusDirs(output: string): VitePlusDirs | undefined {
   const cache = dirs.get("cache");
   const config = dirs.get("config");
   const state = dirs.get("state");
-  if (!data || !bin || !cache || !config || !state) return undefined;
+  if (!data || !bin || !cache || !config || !state) {
+    return undefined;
+  }
 
   return { data, bin, cache, config, state };
 }
@@ -135,7 +141,7 @@ export function getInstallScriptCommand(
   url: string,
   platform: NodeJS.Platform = process.platform,
   detectDirs = true,
-): { command: string; args: string[] } {
+) {
   if (isWindows(platform)) {
     if (!detectDirs) {
       return {

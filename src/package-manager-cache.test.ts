@@ -24,7 +24,8 @@ vi.mock("@actions/core", () => ({
   warning: vi.fn(),
 }));
 vi.mock("@actions/exec", () => ({ getExecOutput: vi.fn() }));
-vi.mock("./ci/package-manager-cache.js", () => ({
+vi.mock(import("./ci/package-manager-cache.js"), async (importOriginal) => ({
+  ...(await importOriginal()),
   createPackageManagerCachePlan: vi.fn(),
   validatePackageManager: vi.fn(),
 }));
@@ -65,6 +66,14 @@ beforeEach(() => {
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 describe("package manager cache adapter", () => {
+  it("warns and skips a malformed saved plan", async () => {
+    state.set(State.PackageManagerCachePlan, JSON.stringify({ ...plan, path: 42 }));
+    await savePackageManagerCache();
+    expect(warning).toHaveBeenCalled();
+    expect(validatePackageManager).not.toHaveBeenCalled();
+    expect(saveCache).not.toHaveBeenCalled();
+  });
+
   it("reports validated exact hits and does not upload them again", async () => {
     vi.mocked(restoreCache).mockResolvedValue(plan.key);
     await restorePackageManagerCache(root, toolchain);
@@ -81,10 +90,14 @@ describe("package manager cache adapter", () => {
       vi.mocked(restoreCache).mockImplementation(async () => {
         mkdirSync(plan.path, { recursive: true });
         writeFileSync(join(plan.path, "partial"), "partial");
-        if (result === "error") throw new Error("interrupted");
+        if (result === "error") {
+          throw new Error("interrupted");
+        }
         return result === "invalid" ? plan.key : result;
       });
-      if (result === "invalid") vi.mocked(validatePackageManager).mockReturnValue(false);
+      if (result === "invalid") {
+        vi.mocked(validatePackageManager).mockReturnValue(false);
+      }
       await restorePackageManagerCache(root, toolchain);
       expect(existsSync(plan.path)).toBe(false);
       expect(existsSync(other)).toBe(true);

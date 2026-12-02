@@ -77,7 +77,9 @@ export async function runMain(inputs: Inputs): Promise<void> {
   }
 
   // Restore the selected manager before cache discovery can download it.
-  if (inputs.cacheToolchain) await restorePackageManagerCache(projectDir, toolchain?.plan);
+  if (inputs.cacheToolchain) {
+    await restorePackageManagerCache(projectDir, toolchain?.plan);
+  }
 
   // Step 5: Restore cache if enabled
   if (inputs.cache) {
@@ -127,7 +129,9 @@ async function setEnvironmentOutputs(cwd: string, versionOutput: string): Promis
 }
 
 export async function runPost(inputs: Inputs): Promise<void> {
-  if (!inputs.cache && !inputs.cacheToolchain) return;
+  if (!inputs.cache && !inputs.cacheToolchain) {
+    return;
+  }
 
   if (!inputs.cacheSave) {
     info("Cache saving is disabled. Skipping cache save.");
@@ -151,7 +155,9 @@ async function main(): Promise<void> {
   }
 }
 
-main().catch((error) => {
+try {
+  await main();
+} catch (error) {
   console.error(error);
   setFailed(error instanceof Error ? error.message : String(error));
-});
+}

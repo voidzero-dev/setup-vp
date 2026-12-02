@@ -22,7 +22,9 @@ export function getVitePlusHome(): string {
 // named "..foo" is not misclassified as outside.
 export function isWithin(child: string, parent: string): boolean {
   const rel = relative(parent, child);
-  if (isAbsolute(rel)) return false; // different root/drive
+  if (isAbsolute(rel)) {
+    return false;
+  } // different root/drive
   return rel !== ".." && !rel.startsWith(`..${sep}`);
 }
 
@@ -118,7 +120,9 @@ export function detectLockFile(
   for (const lockInfo of LOCK_FILES) {
     if (workspaceContents.includes(lockInfo.filename)) {
       const fullPath = join(workspace, lockInfo.filename);
-      if (!silent) info(`Auto-detected lock file: ${lockInfo.filename}`);
+      if (!silent) {
+        info(`Auto-detected lock file: ${lockInfo.filename}`);
+      }
       return {
         type: lockInfo.type,
         path: fullPath,
@@ -148,7 +152,10 @@ function inferLockFileType(fullPath: string, filename: string): LockFileInfo {
 /**
  * Get cache directories based on package manager type
  */
-export async function getCacheDirectories(lockType: LockFileType, cwd: string): Promise<string[]> {
+export async function getCacheDirectories(
+  lockType: LockFileType,
+  cwd: string,
+): Promise<Array<string>> {
   switch (lockType) {
     case LockFileType.Npm:
     case LockFileType.Pnpm:
@@ -162,7 +169,7 @@ export async function getCacheDirectories(lockType: LockFileType, cwd: string): 
 
 async function getCommandOutput(
   command: string,
-  args: string[],
+  args: Array<string>,
   options?: { cwd?: string },
 ): Promise<string | undefined> {
   const cmdStr = `${command} ${args.join(" ")}`;
@@ -183,7 +190,7 @@ async function getCommandOutput(
   }
 }
 
-async function getViteCacheDir(cwd: string): Promise<string[]> {
+async function getViteCacheDir(cwd: string): Promise<Array<string>> {
   const cacheDir = await getCommandOutput("vp", ["pm", "cache", "dir"], { cwd });
   return cacheDir ? [cacheDir] : [];
 }

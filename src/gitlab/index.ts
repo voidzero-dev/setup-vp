@@ -1,12 +1,13 @@
 import { copyFileSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fail, matchesEntrypoint } from "../ci/entrypoint.js";
 import { createVersionResolver } from "../ci/version-file.js";
 import { createNodeVersionResolver } from "../ci/node-version-file.js";
 import { resolutionContext } from "../ci/resolution.js";
 import { installVitePlus } from "../ci/install-viteplus.js";
 import { prepareCacheMetadata } from "../ci/cache.js";
 import type { CacheMetadata } from "../ci/cache.js";
+import { hasField } from "../ci/object.js";
 import { restoreCacheSnapshot } from "../ci/cache-snapshot.js";
 import { parseInstalledVpVersion } from "../ci/version.js";
 import { ENV_CURRENT_ARGS, readEnvCurrent } from "../ci/env-current.js";
@@ -20,9 +21,22 @@ import { parseRunInstall, runInstall } from "./run-install.js";
 import { exportShellEnv, run } from "./shell.js";
 import { resolveProjectDir } from "./utils.js";
 
-function fail(message: string): never {
-  console.error(`setup-vp: ${message}`);
-  process.exit(1);
+function isCacheMetadata(value: unknown): value is CacheMetadata {
+  return (
+    hasField(value, "ready") &&
+    typeof value.ready === "boolean" &&
+    ["cachePath", "lockFile", "lockType"].every(
+      (key) => !hasField(value, key) || typeof value[key] === "string",
+    )
+  );
+}
+
+function readCacheState(file: string): CacheMetadata {
+  const metadata: unknown = JSON.parse(readFileSync(file, "utf8"));
+  if (!isCacheMetadata(metadata)) {
+    throw new Error("Invalid GitLab cache state");
+  }
+  return metadata;
 }
 
 // Switch to the image's Node.js after installation, preserving package-manager management.
@@ -52,12 +66,14 @@ export async function main(phase = "setup"): Promise<void> {
   const cacheStateFile = path.join(workspaceRoot, ".setup-vp-cache-state.json");
   const outputsFile = path.join(workspaceRoot, ".setup-vp-outputs.env");
   if (phase === "save-cache") {
-    const metadata = JSON.parse(readFileSync(cacheStateFile, "utf8")) as CacheMetadata;
+    const metadata = readCacheState(cacheStateFile);
     // Do not restore the pre-install snapshot over files populated by job scripts.
     restoreCacheSnapshot(metadata, cacheRoot, console.warn, false).save();
     return;
   }
-  if (phase !== "setup") throw new Error(`Invalid GitLab phase: ${phase}`);
+  if (phase !== "setup") {
+    throw new Error(`Invalid GitLab phase: ${phase}`);
+  }
   const projectDir = resolveProjectDir(env);
   // An opt-out or failed setup must not reuse state from a previous shell-runner job.
   rmSync(cacheStateFile, { force: true });
@@ -96,13 +112,18 @@ export async function main(phase = "setup"): Promise<void> {
     })) ?? nodeVersion;
 
   applyEnvironmentModes();
-  if (nodeVersion) run("vp", ["env", "use", nodeVersion], { cwd: projectDir });
+  if (nodeVersion) {
+    run("vp", ["env", "use", nodeVersion], { cwd: projectDir });
+  }
 
   configureAuth(env.SETUP_VP_REGISTRY_URL || "", env.SETUP_VP_SCOPE || "", env, projectDir);
 
   const cacheEnabled = env.SETUP_VP_CACHE?.toLowerCase() === "true";
-  if (cacheEnabled) env.SETUP_VP_SFW_CACHE_DIR = path.join(cacheRoot, "sfw");
-  else delete env.SETUP_VP_SFW_CACHE_DIR;
+  if (cacheEnabled) {
+    env.SETUP_VP_SFW_CACHE_DIR = path.join(cacheRoot, "sfw");
+  } else {
+    delete env.SETUP_VP_SFW_CACHE_DIR;
+  }
   const metadata = cacheEnabled
     ? prepareCacheMetadata({
         projectDir,
@@ -114,18 +135,21 @@ export async function main(phase = "setup"): Promise<void> {
   const cacheSaveEnabled = env.SETUP_VP_CACHE_SAVE?.toLowerCase() !== "false";
   if (metadata.ready && cacheSaveEnabled) {
     writeFileSync(cacheStateFile, JSON.stringify(metadata), { mode: 0o600 });
-    copyFileSync(process.argv[1]!, path.join(workspaceRoot, ".setup-vp-runtime.mjs"));
+    copyFileSync(process.argv[1], path.join(workspaceRoot, ".setup-vp-runtime.mjs"));
   }
 
   const installCommand = await setupSfw(runInstallEntries, env, version);
   await runInstall(runInstallEntries, projectDir, installCommand);
-  if (cacheSaveEnabled) cache.save();
+  if (cacheSaveEnabled) {
+    cache.save();
+  }
 
   const output = getCommandOutput("vp", ["--version"], { cwd: projectDir });
-  if (!output)
+  if (!output) {
     throw new Error(
       "Failed to verify Vite+ installation: vp --version failed or returned no output.",
     );
+  }
   console.log(output);
   const current = await readEnvCurrent(
     output,
@@ -154,13 +178,9 @@ export async function main(phase = "setup"): Promise<void> {
 }
 
 export function isEntrypoint(argvPath = process.argv[1], moduleUrl = import.meta.url): boolean {
-  return Boolean(argvPath && moduleUrl === pathToFileURL(path.resolve(argvPath)).href);
+  return matchesEntrypoint(argvPath, moduleUrl);
 }
 
 if (isEntrypoint()) {
-  try {
-    await main(process.argv[2]);
-  } catch (error) {
-    fail(error instanceof Error ? error.message : String(error));
-  }
+  await main(process.argv[2]).catch(fail);
 }

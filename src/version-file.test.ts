@@ -18,11 +18,13 @@ vi.mock("@actions/core", () => ({
 
 // Preserve the real node:fs (so transitively-loaded modules keep every binding)
 // and override only what these tests drive, matching utils.test.ts.
-vi.mock("node:fs", async () => ({
-  ...(await vi.importActual<typeof import("node:fs")>("node:fs")),
+vi.mock(import("node:fs"), async (importOriginal) => ({
+  ...(await importOriginal()),
   readFileSync: vi.fn(),
   readdirSync: vi.fn(() => []),
 }));
+
+const readDirectory = vi.mocked<(dir: string) => Array<string>>(readdirSync);
 
 /**
  * Back the mocked fs with a simple path -> content map. Resolution reads files
@@ -35,17 +37,17 @@ function mockFiles(files: Record<string, string>): void {
     Object.entries(files).map(([file, content]) => [normalize(file), content]),
   );
   vi.mocked(readFileSync).mockImplementation((path) => {
-    const content = nativeFiles[normalize(path as string)];
+    const content = nativeFiles[normalize(String(path))];
     if (content === undefined) {
       throw new Error(`ENOENT: ${String(path)}`);
     }
     return content;
   });
-  vi.mocked(readdirSync).mockImplementation((dir) => {
+  readDirectory.mockImplementation((dir) => {
     const prefix = `${normalize(String(dir))}${sep}`;
     return Object.keys(nativeFiles)
       .filter((p) => p.startsWith(prefix) && !p.slice(prefix.length).includes(sep))
-      .map((p) => p.slice(prefix.length)) as never;
+      .map((p) => p.slice(prefix.length));
   });
 }
 
@@ -68,7 +70,7 @@ describe("resolveVitePlusVersionFile", () => {
       });
 
       expect(resolveVitePlusVersionFile("package.json")).toBe("0.2.0");
-      expect(readFileSync).toHaveBeenCalledWith(join("/workspace", "package.json"), "utf-8");
+      expect(readFileSync).toHaveBeenCalledWith(join("/workspace", "package.json"), "utf8");
     });
 
     it("should use absolute path as-is", () => {

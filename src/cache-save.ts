@@ -1,3 +1,4 @@
+import { z } from "zod/mini";
 import { saveCache as saveCacheAction } from "@actions/cache";
 import { getState, info, warning } from "@actions/core";
 import { State } from "./types.js";
@@ -23,14 +24,14 @@ export async function saveCache(): Promise<void> {
     return;
   }
 
-  const cachePaths: string[] = JSON.parse(cachePathsJson) as string[];
-
-  if (!cachePaths.length) {
-    info("Empty cache paths. Skipping cache save.");
-    return;
-  }
-
   try {
+    const cachePaths = z.array(z.string()).parse(JSON.parse(cachePathsJson));
+
+    if (!cachePaths.length) {
+      info("Empty cache paths. Skipping cache save.");
+      return;
+    }
+
     const cacheId = await saveCacheAction(cachePaths, primaryKey);
     if (cacheId === -1) {
       info("Cache not saved (key already reserved by a concurrent job, or save was skipped).");

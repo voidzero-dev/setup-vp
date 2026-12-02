@@ -1,3 +1,4 @@
+import { isFileNotFound } from "./fs.js";
 import { statSync } from "node:fs";
 import path from "node:path";
 
@@ -26,9 +27,10 @@ export function resolveProjectDirectory(options: {
       );
     }
   } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+    if (isFileNotFound(error)) {
       throw new Error(
         `working-directory not found: ${workingDirectory} (resolved to ${projectDir})`,
+        { cause: error },
       );
     }
     throw error;

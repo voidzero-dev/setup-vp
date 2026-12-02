@@ -24,7 +24,7 @@ const mockedWarning = vi.mocked(warning);
 // Drive getState to return values for the save path:
 // a primary key, distinct matched key (so we don't short-circuit on a hit),
 // and non-empty cache paths.
-function stubSaveState(): void {
+function stubSaveState(cachePaths = JSON.stringify(["/home/runner/.cache/pnpm"])): void {
   mockedGetState.mockImplementation((name: string) => {
     switch (name) {
       case State.CachePrimaryKey:
@@ -32,7 +32,7 @@ function stubSaveState(): void {
       case State.CacheMatchedKey:
         return "";
       case State.CachePaths:
-        return JSON.stringify(["/home/runner/.cache/pnpm"]);
+        return cachePaths;
       default:
         return "";
     }
@@ -55,6 +55,15 @@ describe("saveCache", () => {
 
     expect(mockedWarning).not.toHaveBeenCalled();
     expect(mockedInfo).toHaveBeenCalled();
+  });
+
+  it("warns and skips the save when the stored paths are malformed", async () => {
+    stubSaveState(JSON.stringify(["/cache", 42]));
+
+    await saveCache();
+
+    expect(mockedSaveCacheAction).not.toHaveBeenCalled();
+    expect(mockedWarning).toHaveBeenCalledWith(expect.stringContaining("Failed to save cache"));
   });
 
   it("logs a success message when the cache is saved", async () => {

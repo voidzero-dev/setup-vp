@@ -26,7 +26,7 @@ export interface Inputs {
   readonly nodeManager?: boolean;
   readonly packageManager?: PackageManagerConfig;
   readonly workingDirectory?: string;
-  readonly runInstall: RunInstall[];
+  readonly runInstall: Array<RunInstall>;
   readonly sfw: boolean;
   readonly cache: boolean;
   readonly cacheToolchain?: boolean;

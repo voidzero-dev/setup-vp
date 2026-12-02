@@ -1,3 +1,4 @@
+import type { runWithOutput } from "./process.js";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { parseRunInstall, runInstall } from "./run-install.js";
 
@@ -21,7 +22,7 @@ describe("portable installs", () => {
 
   it("warms PowerShell and retries the sfw command-lookup failure once", async () => {
     const execute = vi
-      .fn()
+      .fn<typeof runWithOutput>()
       .mockResolvedValueOnce({ exitCode: 1, stdout: "", stderr: "Command 'vp' not found in PATH" })
       .mockRejectedValueOnce(new Error("warm-up failed"))
       .mockResolvedValueOnce({ exitCode: 0, stdout: "", stderr: "" });
@@ -35,7 +36,7 @@ describe("portable installs", () => {
 
   it("runs later entries, aggregates failures, and never retries ordinary install errors", async () => {
     const execute = vi
-      .fn()
+      .fn<typeof runWithOutput>()
       .mockResolvedValue({ exitCode: 1, stdout: "", stderr: "lockfile mismatch" });
     await expect(
       runInstall([{ cwd: "a" }, { cwd: "b" }], "/project", sfwCommand, {}, { execute }),
@@ -49,7 +50,7 @@ describe("portable installs", () => {
       const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
       try {
         const execute = vi
-          .fn()
+          .fn<typeof runWithOutput>()
           .mockResolvedValueOnce({
             exitCode: 1,
             stdout: "",

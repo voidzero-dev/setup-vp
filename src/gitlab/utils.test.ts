@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import { resolveProjectDir } from "./utils.js";
 
-const tempDirs: string[] = [];
+const tempDirs: Array<string> = [];
 
 function tempDir(): string {
   const dir = mkdtempSync(path.join(tmpdir(), "setup-vp-test-"));

@@ -15,6 +15,7 @@ import { dirname, join } from "node:path";
 import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { parse as parseYaml } from "yaml";
+import { z } from "zod";
 
 interface Step {
   id?: string;
@@ -24,19 +25,28 @@ interface Step {
   with?: Record<string, string | boolean | number>;
 }
 
+const commitInput = z.strictObject({
+  branch: z.strictObject({ repositoryNameWithOwner: z.string(), refName: z.string() }),
+  expectedHeadOid: z.string(),
+  message: z.strictObject({ headline: z.string() }),
+  fileChanges: z.strictObject({
+    additions: z.array(z.strictObject({ path: z.string(), contents: z.string() })),
+  }),
+});
+
 const workflow = parseYaml(
   readFileSync(new URL("../.github/workflows/rebuild-bundle.yml", import.meta.url), "utf8"),
 );
 const publisher = parseYaml(
   readFileSync(new URL("../.github/workflows/publish-bundle.yml", import.meta.url), "utf8"),
 );
-const buildSteps = workflow.jobs.rebuild.steps as Step[];
-const commitSteps = publisher.jobs.publish.steps as Step[];
+const buildSteps: Array<Step> = workflow.jobs.rebuild.steps;
+const commitSteps: Array<Step> = publisher.jobs.publish.steps;
 const prepareStep = commitSteps.find((step) => step.id === "prepare")!;
 const publishStep = commitSteps.at(-1)!;
 const bundleFiles = ["index.mjs", "gitlab/index.mjs", "azure/index.mjs"];
 const headSha = "a".repeat(40);
-const tempDirs: string[] = [];
+const tempDirs: Array<string> = [];
 const require = createRequire(import.meta.url);
 
 afterEach(() => {
@@ -91,8 +101,8 @@ function fixture() {
     graphql: vi.fn().mockResolvedValue({ createCommitOnBranch: { commit: { oid: "new-commit" } } }),
   };
   const core = { info: vi.fn(), setOutput: vi.fn() };
-  function run(step: Step): Promise<void> {
-    return runInNewContext(`(async () => { ${step.with!.script} })()`, {
+  async function run(step: Step): Promise<void> {
+    await runInNewContext(`(async () => { ${step.with!.script} })()`, {
       require,
       github,
       context,
@@ -118,7 +128,7 @@ function fixture() {
     core,
     prepare: () => run(prepareStep),
     publish: () => run(publishStep),
-    input: () => JSON.parse(readFileSync(inputPath, "utf8")),
+    input: () => commitInput.parse(JSON.parse(readFileSync(inputPath, "utf8"))),
   };
 }
 
@@ -245,7 +255,7 @@ describe("bundle artifact validation and commit", () => {
     f.tree.tree[0].sha = blobSha(readFileSync(join(f.root, "index.mjs"), "utf8"));
     f.tree.tree.pop();
     await f.prepare();
-    expect(f.input().fileChanges.additions.map((entry: { path: string }) => entry.path)).toEqual([
+    expect(f.input().fileChanges.additions.map((entry) => entry.path)).toEqual([
       "dist/gitlab/index.mjs",
       "dist/azure/index.mjs",
     ]);
@@ -255,11 +265,21 @@ describe("bundle artifact validation and commit", () => {
     "skips a PR after its %s changes",
     async (change) => {
       const f = fixture();
-      if (change === "sha") f.pr.head.sha = "b".repeat(40);
-      if (change === "branch") f.pr.head.ref = "other-branch";
-      if (change === "repository") f.pr.head.repo.full_name = "fork/setup-vp";
-      if (change === "closed") f.pr.state = "closed";
-      if (change === "label") f.pr.labels = [];
+      if (change === "sha") {
+        f.pr.head.sha = "b".repeat(40);
+      }
+      if (change === "branch") {
+        f.pr.head.ref = "other-branch";
+      }
+      if (change === "repository") {
+        f.pr.head.repo.full_name = "fork/setup-vp";
+      }
+      if (change === "closed") {
+        f.pr.state = "closed";
+      }
+      if (change === "label") {
+        f.pr.labels = [];
+      }
       await f.prepare();
       expect(f.core.setOutput).not.toHaveBeenCalled();
       expect(f.github.rest.git.getCommit).not.toHaveBeenCalled();
@@ -293,8 +313,11 @@ describe("bundle artifact validation and commit", () => {
   it.each(["missing", "empty", "oversized"])("rejects a %s bundle", async (kind) => {
     const f = fixture();
     const bundle = join(f.root, "index.mjs");
-    if (kind === "missing") rmSync(bundle);
-    else truncateSync(bundle, kind === "empty" ? 0 : 10 * 1024 * 1024 + 1);
+    if (kind === "missing") {
+      rmSync(bundle);
+    } else {
+      truncateSync(bundle, kind === "empty" ? 0 : 10 * 1024 * 1024 + 1);
+    }
     await expect(f.prepare()).rejects.toThrow();
     expect(f.core.setOutput).not.toHaveBeenCalled();
     expect(existsSync(f.inputPath)).toBe(false);

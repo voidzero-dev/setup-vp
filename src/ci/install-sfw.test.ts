@@ -6,10 +6,12 @@ import { setupSfw, SFW_VERSION } from "./install-sfw.js";
 import { commandPath } from "./process.js";
 
 vi.mock("./process.js", () => ({ commandPath: vi.fn() }));
-const directories: string[] = [];
+const directories: Array<string> = [];
 afterEach(() => {
   vi.resetAllMocks();
-  for (const dir of directories.splice(0)) rmSync(dir, { recursive: true, force: true });
+  for (const dir of directories.splice(0)) {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 describe("portable sfw preview handling", () => {
