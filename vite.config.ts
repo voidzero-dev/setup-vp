@@ -1,3 +1,4 @@
+import cloudflare from "@cloudflare/oxlint-config/vite-plus";
 import { defineConfig } from "vite-plus";
 
 const minifyOptions = {
@@ -16,7 +17,7 @@ export default defineConfig({
     include: ["src/**/*.test.ts"],
     // PowerShell and Git Bash subprocesses can exceed five seconds on Windows
     // CI runners. Allow startup overhead beyond the subprocess timeout.
-    testTimeout: process.platform === "win32" ? 15_000 : 5_000,
+    testTimeout: process.platform === "win32" ? 15_000 : 5000,
   },
   staged: {
     "*": "vp check --fix",
@@ -51,8 +52,10 @@ export default defineConfig({
     },
   ],
   lint: {
+    extends: [cloudflare],
+    env: cloudflare.env,
     jsPlugins: ["@e18e/eslint-plugin"],
-    ignorePatterns: ["dist/**/*"],
+    ignorePatterns: [...cloudflare.ignorePatterns, "dist/**/*"],
     options: {
       typeAware: true,
       typeCheck: true,
@@ -77,6 +80,17 @@ export default defineConfig({
       "e18e/prefer-string-fromcharcode": "error",
     },
     overrides: [
+      {
+        // CI entry points, installer progress, and smoke scripts write to the runner log.
+        files: [
+          "src/index.ts",
+          "src/gitlab/index.ts",
+          "src/azure/commands.ts",
+          "src/ci/{cache-snapshot,entrypoint,install-sfw,install-viteplus,node-manager,resolution,run-install}.ts",
+          "test/**/*.mjs",
+        ],
+        rules: { "no-console": "off" },
+      },
       {
         files: ["**/*.test.ts", "test/**"],
         rules: {

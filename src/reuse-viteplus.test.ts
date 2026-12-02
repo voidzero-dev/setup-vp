@@ -31,7 +31,7 @@ function dirsOutput(): string {
 function createInstallation({
   tools = ["vp", "node", "npm", "npx", "corepack", "vpx", "vpr"],
   directory = version,
-}: { tools?: string[]; directory?: string } = {}): void {
+}: { tools?: Array<string>; directory?: string } = {}): void {
   const windows = isWindows(platform);
   versionDir = join(data, directory);
   const payload = join(versionDir, "bin", windows ? "vp.exe" : "vp");
@@ -100,8 +100,10 @@ beforeEach(() => {
   platform = process.platform;
   version = "0.3.0";
   vi.mocked(execFileSync).mockImplementation((file, args) => {
-    if (file === process.execPath) return JSON.stringify([nativeFile]);
-    return (args as string[]).includes("--version")
+    if (file === process.execPath) {
+      return JSON.stringify([nativeFile]);
+    }
+    return Array.isArray(args) && args.includes("--version")
       ? `vp v${version}\nLocal vite-plus v9.9.9\n`
       : dirsOutput();
   });
@@ -420,8 +422,9 @@ describe("findReusableVitePlus", () => {
     "discovers a %s installation without relying on PATH",
     (layout) => {
       delete env.VP_HOME;
-      if (layout === "legacy") data = join(env.HOME!, ".vite-plus");
-      else if (layout === "xdg") {
+      if (layout === "legacy") {
+        data = join(env.HOME!, ".vite-plus");
+      } else if (layout === "xdg") {
         platform = "linux";
         env.XDG_DATA_HOME = join(root, "xdg");
         data = join(env.XDG_DATA_HOME, "vite-plus");

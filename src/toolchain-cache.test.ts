@@ -26,7 +26,8 @@ vi.mock("@actions/core", () => ({
   info: vi.fn(),
   warning: vi.fn(),
 }));
-vi.mock("./ci/toolchain-cache.js", () => ({
+vi.mock(import("./ci/toolchain-cache.js"), async (importOriginal) => ({
+  ...(await importOriginal()),
   createToolchainCachePlan: vi.fn(),
   canRestoreToolchain: vi.fn(),
   validateToolchain: vi.fn(),
@@ -58,13 +59,21 @@ beforeEach(() => {
 });
 
 describe("toolchain cache adapter", () => {
+  it("warns and skips a malformed saved plan", async () => {
+    state.set(State.ToolchainCachePlan, JSON.stringify({ ...plan, paths: 42 }));
+    await saveToolchainCache();
+    expect(warning).toHaveBeenCalled();
+    expect(validateToolchain).not.toHaveBeenCalled();
+    expect(saveCache).not.toHaveBeenCalled();
+  });
+
   it("repairs Windows junctions before validation", async () => {
     vi.mocked(isWindows).mockReturnValue(true);
     vi.mocked(restoreCache).mockResolvedValue(plan.key);
     await expect(restoreToolchainCache(options)).resolves.toEqual({ plan, hit: true });
     expect(restoreToolchainLinks).toHaveBeenCalledWith(plan.payload);
     expect(vi.mocked(restoreToolchainLinks).mock.invocationCallOrder[0]).toBeLessThan(
-      vi.mocked(validateToolchain).mock.invocationCallOrder[0]!,
+      vi.mocked(validateToolchain).mock.invocationCallOrder[0],
     );
   });
 
@@ -121,7 +130,9 @@ describe("toolchain cache adapter", () => {
     async (result) => {
       vi.mocked(restoreCache).mockResolvedValue(plan.key);
       vi.mocked(validateToolchain).mockImplementation(() => {
-        if (result instanceof Error) throw result;
+        if (result instanceof Error) {
+          throw result;
+        }
         return result;
       });
       await restoreToolchainCache(options);

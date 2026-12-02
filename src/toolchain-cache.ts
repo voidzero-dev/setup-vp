@@ -4,6 +4,7 @@ import { isWindows } from "./ci/platform.js";
 import {
   canRestoreToolchain,
   createToolchainCachePlan,
+  ToolchainCachePlanSchema,
   discardRestoredToolchain,
   validateToolchain,
 } from "./ci/toolchain-cache.js";
@@ -42,7 +43,9 @@ export async function restoreToolchainCache(
       timeoutInMs: 30_000,
       segmentTimeoutInMs: 30_000,
     });
-    if (matchedKey === plan.key && isWindows()) restoreToolchainLinks(plan.payload);
+    if (matchedKey === plan.key && isWindows()) {
+      restoreToolchainLinks(plan.payload);
+    }
     if (matchedKey === plan.key && validateToolchain(plan)) {
       saveState(State.ToolchainCacheHit, "true");
       setOutput(Outputs.ToolchainCacheHit, true);
@@ -56,18 +59,24 @@ export async function restoreToolchainCache(
         : `Toolchain cache not found: ${plan.key}`,
     );
   } catch (error) {
-    if (restorePlan) discardRestoredToolchain(restorePlan);
+    if (restorePlan) {
+      discardRestoredToolchain(restorePlan);
+    }
     warning(`Toolchain cache restore failed; using the installer: ${String(error)}`);
   }
   return plan ? { plan, hit: false } : undefined;
 }
 
 export async function saveToolchainCache(): Promise<void> {
-  if (getState(State.ToolchainCacheHit) === "true") return;
+  if (getState(State.ToolchainCacheHit) === "true") {
+    return;
+  }
   const state = getState(State.ToolchainCachePlan);
-  if (!state) return;
+  if (!state) {
+    return;
+  }
   try {
-    const plan = JSON.parse(state) as ToolchainCachePlan;
+    const plan = ToolchainCachePlanSchema.parse(JSON.parse(state));
     if (!validateToolchain(plan)) {
       info("Toolchain cache save skipped: the installation did not pass validation.");
       return;

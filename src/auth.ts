@@ -1,4 +1,5 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileIfExists } from "./ci/fs.js";
+import { writeFileSync } from "node:fs";
 import { EOL } from "node:os";
 import { join, resolve } from "node:path";
 import { debug, exportVariable, info } from "@actions/core";
@@ -20,15 +21,6 @@ function stripProtocol(url: string): string {
 
 function buildAuthLine(registryUrl: string): string {
   return `${stripProtocol(registryUrl)}:_authToken=${NODE_AUTH_TOKEN_REF}`;
-}
-
-function readNpmrc(path: string): string | undefined {
-  try {
-    return readFileSync(path, "utf8");
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-    throw err;
-  }
 }
 
 /**
@@ -65,13 +57,17 @@ function writeRegistryToFile(registryUrl: string, fileLocation: string, scope?: 
 
   const authPrefix = stripProtocol(registryUrl).toLowerCase();
 
-  const lines: string[] = [];
-  const existing = readNpmrc(fileLocation);
+  const lines: Array<string> = [];
+  const existing = readFileIfExists(fileLocation);
   if (existing !== undefined) {
     for (const line of existing.split(LINE_BREAK_RE)) {
       const lower = line.toLowerCase();
-      if (lower.startsWith(`${scopePrefix}registry`)) continue;
-      if (lower.startsWith(authPrefix) && lower.includes("_authtoken")) continue;
+      if (lower.startsWith(`${scopePrefix}registry`)) {
+        continue;
+      }
+      if (lower.startsWith(authPrefix) && lower.includes("_authtoken")) {
+        continue;
+      }
       lines.push(line);
     }
   }
@@ -94,9 +90,15 @@ const RUNTIME_ENV_ALLOWLIST = new Set(["GITHUB_TOKEN"]);
 const ALWAYS_RESERVED = new Set(["PATH", "HOME", "USERPROFILE", "TMPDIR", "CI"]);
 
 function isReservedEnvVar(name: string): boolean {
-  if (ALWAYS_RESERVED.has(name)) return true;
-  if (name.startsWith("RUNNER_")) return true;
-  if (name.startsWith("GITHUB_")) return !RUNTIME_ENV_ALLOWLIST.has(name);
+  if (ALWAYS_RESERVED.has(name)) {
+    return true;
+  }
+  if (name.startsWith("RUNNER_")) {
+    return true;
+  }
+  if (name.startsWith("GITHUB_")) {
+    return !RUNTIME_ENV_ALLOWLIST.has(name);
+  }
   return false;
 }
 
@@ -109,8 +111,10 @@ function isReservedEnvVar(name: string): boolean {
  */
 export function propagateProjectNpmrcAuth(projectDir: string): void {
   const npmrcPath = join(projectDir, ".npmrc");
-  const content = readNpmrc(npmrcPath);
-  if (content === undefined) return;
+  const content = readFileIfExists(npmrcPath);
+  if (content === undefined) {
+    return;
+  }
 
   const { envVarRefs } = analyzeProjectNpmrc(content);
 
@@ -127,6 +131,6 @@ export function propagateProjectNpmrcAuth(projectDir: string): void {
     `Detected project .npmrc at ${npmrcPath}. Propagating auth env vars: ${propagatable.join(", ")}`,
   );
   for (const name of propagatable) {
-    exportVariable(name, process.env[name]!);
+    exportVariable(name, process.env[name]);
   }
 }

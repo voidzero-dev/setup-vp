@@ -11,7 +11,7 @@ import type { InstallCommand, RunInstallEntry } from "./types.js";
 export { downloadFile, getSfwAssetName, isMuslLinux, SFW_VERSION };
 
 export async function setupSfw(
-  runInstallEntries: RunInstallEntry[],
+  runInstallEntries: Array<RunInstallEntry>,
   env: NodeJS.ProcessEnv = process.env,
   vitePlusVersion = "",
 ): Promise<InstallCommand> {

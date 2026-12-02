@@ -1,3 +1,4 @@
+import manifest from "../package.json" with { type: "json" };
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -5,9 +6,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 import { parseAllDocuments } from "yaml";
 
-const { version } = JSON.parse(
-  readFileSync(new URL("../package.json", import.meta.url), "utf8"),
-) as { version: string };
+const { version } = manifest;
 
 const safeRefs = [`v${version}`, "a".repeat(40), "main", "refs/tags/v1.21.1", "feature/test_ref-1"];
 const unsafeRefs = [
@@ -26,7 +25,7 @@ const unsafeRefs = [
   "v1/%2e%2e/%2e%2e/attacker/repo/main",
   "v1/%252e%252e/attacker/repo/main",
   "v1%2f..",
-  "refs\\..\\main",
+  String.raw`refs\..\main`,
   "v1?query",
   "v1#fragment",
   "v1 with spaces",
@@ -60,7 +59,7 @@ function runScript(file: string, shell: Shell, setupRef: string | undefined) {
   const executed = join(directory, "executed");
   const isTemplate = file.endsWith(".yml");
   const source = isTemplate
-    ? readTemplate(file)[1]!.toJSON()[".setup-vp-bootstrap"].before_script[0]
+    ? readTemplate(file)[1].toJSON()[".setup-vp-bootstrap"].before_script[0]
     : readSource(file);
   const payload = isTemplate
     ? shell === "powershell"
@@ -126,8 +125,8 @@ describe("setup-ref download boundaries", () => {
   it.each(["gitlab/setup-vp.yml", "gitlab/setup-vp-windows.yml"])(
     "%s constrains inputs before script interpolation",
     (file) => {
-      const input = readTemplate(file)[0]!.toJSON().spec.inputs["setup-ref"];
-      expect(input.regex).toBe("\\A[A-Za-z0-9_-]+([./][A-Za-z0-9_-]+)*\\z");
+      const input = readTemplate(file)[0].toJSON().spec.inputs["setup-ref"];
+      expect(input.regex).toBe(String.raw`\A[A-Za-z0-9_-]+([./][A-Za-z0-9_-]+)*\z`);
     },
   );
 

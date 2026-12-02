@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fail, matchesEntrypoint } from "../ci/entrypoint.js";
 import { packageManagerArgs } from "../ci/package-manager.js";
 import { createVersionResolver } from "../ci/version-file.js";
 import { createNodeVersionResolver } from "../ci/node-version-file.js";
@@ -54,11 +54,6 @@ const defaultPorts: AzurePorts = {
   logWarning,
   logInfo,
 };
-
-function fail(message: string): never {
-  console.error(`setup-vp: ${message}`);
-  process.exit(1);
-}
 
 export async function runPrepare(
   env: NodeJS.ProcessEnv = process.env,
@@ -134,7 +129,9 @@ export async function runPrepare(
     }
   }
 
-  if (!inputs.cache) return;
+  if (!inputs.cache) {
+    return;
+  }
 
   const metadata = ports.prepareCacheMetadata({
     projectDir,
@@ -171,8 +168,9 @@ export async function runFinalize(
   const authVariables = analyzeProjectNpmrc(npmrc).envVarRefs;
   authVariables.add("NODE_AUTH_TOKEN");
   for (const name of authVariables) {
-    if (!isReservedAuthVariable(name) && UNEXPANDED_MACRO_RE.test(env[name] || ""))
+    if (!isReservedAuthVariable(name) && UNEXPANDED_MACRO_RE.test(env[name] || "")) {
       delete env[name];
+    }
   }
 
   ports.configureAuth(
@@ -180,7 +178,9 @@ export async function runFinalize(
     inputs.scope,
     env,
     (name, value) => {
-      if (name === "NODE_AUTH_TOKEN" || value === undefined) return;
+      if (name === "NODE_AUTH_TOKEN" || value === undefined) {
+        return;
+      }
       ports.setVariable(name, value, {
         isSecret: name !== "NPM_CONFIG_USERCONFIG" && name !== "PNPM_CONFIG_USERCONFIG",
       });
@@ -195,9 +195,14 @@ export async function runFinalize(
     vitePlusVersion: env.SETUP_VP_RESOLVED_VERSION || inputs.version,
     logWarning: ports.logWarning,
     exportVariable: (name, value) => {
-      if (value === undefined) return;
-      if (name === "PATH") ports.prependPath(value.split(path.delimiter)[0]!);
-      else ports.setVariable(name, value);
+      if (value === undefined) {
+        return;
+      }
+      if (name === "PATH") {
+        ports.prependPath(value.split(path.delimiter)[0]);
+      } else {
+        ports.setVariable(name, value);
+      }
     },
   });
   if (runInstallEntries.length > 0) {
@@ -205,10 +210,11 @@ export async function runFinalize(
   }
 
   const versionOutput = ports.getCommandOutput("vp", ["--version"], { cwd: projectDir });
-  if (!versionOutput)
+  if (!versionOutput) {
     throw new Error(
       "Failed to verify Vite+ installation: vp --version failed or returned no output.",
     );
+  }
   ports.logInfo(versionOutput);
   const installedVersion = ports.parseInstalledVpVersion(versionOutput);
   ports.setVariable("SETUP_VP_INSTALLED_VERSION", installedVersion);
@@ -228,7 +234,7 @@ export async function runFinalize(
   ports.setVariable("packageManagerVersion", current.packageManagerVersion, { isOutput: true });
 }
 
-export async function main(phase: AzurePhase): Promise<void> {
+export async function main(phase: string): Promise<void> {
   if (phase === "prepare") {
     await runPrepare();
     return;
@@ -241,15 +247,13 @@ export async function main(phase: AzurePhase): Promise<void> {
 }
 
 export function isEntrypoint(argvPath = process.argv[1], moduleUrl = import.meta.url): boolean {
-  return Boolean(argvPath && moduleUrl === pathToFileURL(path.resolve(argvPath)).href);
+  return matchesEntrypoint(argvPath, moduleUrl);
 }
 
 if (isEntrypoint()) {
   const phase = process.argv[2];
-  if (!phase) fail('missing phase argument; expected "prepare" or "finalize"');
-  try {
-    await main(phase as AzurePhase);
-  } catch (error) {
-    fail(error instanceof Error ? error.message : String(error));
+  if (!phase) {
+    fail('missing phase argument; expected "prepare" or "finalize"');
   }
+  await main(phase).catch(fail);
 }

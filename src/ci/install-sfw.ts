@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import { createWriteStream, existsSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, rename, rm, stat } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
@@ -17,7 +18,9 @@ const DOWNLOAD_TIMEOUT_MS = 60_000;
 type DownloadClient = typeof httpGet;
 
 export function isMuslLinux(): boolean {
-  if (process.platform !== "linux") return false;
+  if (process.platform !== "linux") {
+    return false;
+  }
   try {
     const report = process.report?.getReport() as
       | { header?: { glibcVersionRuntime?: string } }
@@ -33,8 +36,12 @@ export function isMuslLinux(): boolean {
 
 export function getSfwAssetName(platform: NodeJS.Platform, arch: string, isMusl: boolean): string {
   if (platform === "darwin") {
-    if (arch === "arm64") return "sfw-free-macos-arm64";
-    if (arch === "x64") return "sfw-free-macos-x86_64";
+    if (arch === "arm64") {
+      return "sfw-free-macos-arm64";
+    }
+    if (arch === "x64") {
+      return "sfw-free-macos-x86_64";
+    }
   } else if (platform === "linux") {
     if (arch === "arm64") {
       return isMusl ? "sfw-free-musl-linux-arm64" : "sfw-free-linux-arm64";
@@ -43,8 +50,12 @@ export function getSfwAssetName(platform: NodeJS.Platform, arch: string, isMusl:
       return isMusl ? "sfw-free-musl-linux-x86_64" : "sfw-free-linux-x86_64";
     }
   } else if (isWindows(platform)) {
-    if (arch === "arm64") return "sfw-free-windows-arm64.exe";
-    if (arch === "x64") return "sfw-free-windows-x86_64.exe";
+    if (arch === "arm64") {
+      return "sfw-free-windows-arm64.exe";
+    }
+    if (arch === "x64") {
+      return "sfw-free-windows-x86_64.exe";
+    }
   }
 
   const libcSuffix = platform === "linux" ? ` (${isMusl ? "musl" : "glibc"})` : "";
@@ -69,7 +80,9 @@ function downloadFileWithShell(url: string, outputPath: string, timeoutMs: numbe
       ],
       { stdio: "ignore" },
     );
-    if (result.status === 0) return;
+    if (result.status === 0) {
+      return;
+    }
     throw result.error || new Error(`curl failed while downloading ${url}`);
   }
 
@@ -80,7 +93,9 @@ function downloadFileWithShell(url: string, outputPath: string, timeoutMs: numbe
       ["-q", "-T", String(timeoutSeconds), "-t", "2", "-O", outputPath, url],
       { stdio: "ignore" },
     );
-    if (result.status === 0) return;
+    if (result.status === 0) {
+      return;
+    }
     throw result.error || new Error(`wget failed while downloading ${url}`);
   }
 
@@ -106,7 +121,9 @@ export function downloadFile(
   return new Promise((resolve, reject) => {
     let settled = false;
     const finish = (error?: Error): void => {
-      if (settled) return;
+      if (settled) {
+        return;
+      }
       settled = true;
       clearTimeout(timeout);
       if (error) {
@@ -149,7 +166,7 @@ export function downloadFile(
 }
 
 export async function setupSfw(
-  runInstallEntries: RunInstallEntry[],
+  runInstallEntries: Array<RunInstallEntry>,
   options: {
     env?: NodeJS.ProcessEnv;
     sfwEnabled?: boolean;
@@ -175,7 +192,9 @@ export async function setupSfw(
     options.vitePlusVersion ?? "",
     options.logWarning ?? console.warn,
   );
-  if (!effectiveSfw) return { executable: "vp", sfw: false };
+  if (!effectiveSfw) {
+    return { executable: "vp", sfw: false };
+  }
 
   if (runInstallEntries.length === 0) {
     console.log(
@@ -229,13 +248,17 @@ export async function setupSfw(
     try {
       console.log(`setup-vp: installing sfw ${SFW_VERSION} from ${sfwUrl}`);
       await download(sfwUrl, downloadPath);
-      if ((await stat(downloadPath)).size === 0) throw new Error("Downloaded sfw binary is empty");
+      if ((await stat(downloadPath)).size === 0) {
+        throw new Error("Downloaded sfw binary is empty");
+      }
       await chmod(downloadPath, 0o755);
       await rename(downloadPath, sfwBin);
       return activate();
     } catch (error) {
-      if (round === 2) throw error;
-      await new Promise((resolve) => setTimeout(resolve, 2000));
+      if (round === 2) {
+        throw error;
+      }
+      await sleep(2000);
     } finally {
       await rm(downloadDir, { recursive: true, force: true });
     }

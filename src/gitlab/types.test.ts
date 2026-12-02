@@ -7,7 +7,7 @@ function acceptInstallCommand(command: InstallCommand): InstallCommand {
 
 describe("GitLab runtime types", () => {
   it("keeps the runtime type contracts narrow", () => {
-    const entries: RunInstallEntry[] = [{ cwd: "app", args: ["--prod"] }];
+    const entries: Array<RunInstallEntry> = [{ cwd: "app", args: ["--prod"] }];
     const input: RunInstallInput = entries;
     const env: RuntimeEnv = { SETUP_VP_SFW: "true" };
 

@@ -67,7 +67,9 @@ describe("getInputs", () => {
 
   it("should parse version input", () => {
     vi.mocked(getInput).mockImplementation((name) => {
-      if (name === "version") return "1.2.3";
+      if (name === "version") {
+        return "1.2.3";
+      }
       return "";
     });
     vi.mocked(getBooleanInput).mockReturnValue(false);
@@ -79,7 +81,9 @@ describe("getInputs", () => {
 
   it("should parse version-file input", () => {
     vi.mocked(getInput).mockImplementation((name) => {
-      if (name === "version-file") return "package.json";
+      if (name === "version-file") {
+        return "package.json";
+      }
       return "";
     });
     vi.mocked(getBooleanInput).mockReturnValue(false);
@@ -91,7 +95,9 @@ describe("getInputs", () => {
 
   it("should parse run-install as true", () => {
     vi.mocked(getInput).mockImplementation((name) => {
-      if (name === "run-install") return "true";
+      if (name === "run-install") {
+        return "true";
+      }
       return "";
     });
     vi.mocked(getBooleanInput).mockReturnValue(false);
@@ -103,7 +109,9 @@ describe("getInputs", () => {
 
   it("should parse run-install as false", () => {
     vi.mocked(getInput).mockImplementation((name) => {
-      if (name === "run-install") return "false";
+      if (name === "run-install") {
+        return "false";
+      }
       return "";
     });
     vi.mocked(getBooleanInput).mockReturnValue(false);
@@ -115,7 +123,9 @@ describe("getInputs", () => {
 
   it("should parse run-install as YAML object", () => {
     vi.mocked(getInput).mockImplementation((name) => {
-      if (name === "run-install") return "cwd: ./packages/app\nargs:\n  - --frozen-lockfile";
+      if (name === "run-install") {
+        return "cwd: ./packages/app\nargs:\n  - --frozen-lockfile";
+      }
       return "";
     });
     vi.mocked(getBooleanInput).mockReturnValue(false);
@@ -127,7 +137,9 @@ describe("getInputs", () => {
 
   it("should parse run-install as YAML array", () => {
     vi.mocked(getInput).mockImplementation((name) => {
-      if (name === "run-install") return "- cwd: ./app\n- cwd: ./lib";
+      if (name === "run-install") {
+        return "- cwd: ./app\n- cwd: ./lib";
+      }
       return "";
     });
     vi.mocked(getBooleanInput).mockReturnValue(false);
@@ -140,7 +152,9 @@ describe("getInputs", () => {
   it("should parse cache input", () => {
     vi.mocked(getInput).mockReturnValue("");
     vi.mocked(getBooleanInput).mockImplementation((name) => {
-      if (name === "cache") return true;
+      if (name === "cache") {
+        return true;
+      }
       return false;
     });
 
@@ -158,7 +172,9 @@ describe("getInputs", () => {
   it("should parse cache-save input", () => {
     vi.mocked(getInput).mockReturnValue("");
     vi.mocked(getBooleanInput).mockImplementation((name) => {
-      if (name === "cache-save") return true;
+      if (name === "cache-save") {
+        return true;
+      }
       return false;
     });
 
@@ -170,7 +186,9 @@ describe("getInputs", () => {
   it("should parse sfw input", () => {
     vi.mocked(getInput).mockReturnValue("");
     vi.mocked(getBooleanInput).mockImplementation((name) => {
-      if (name === "sfw") return true;
+      if (name === "sfw") {
+        return true;
+      }
       return false;
     });
 
@@ -181,7 +199,9 @@ describe("getInputs", () => {
 
   it("should parse node-version-file input", () => {
     vi.mocked(getInput).mockImplementation((name) => {
-      if (name === "node-version-file") return ".nvmrc";
+      if (name === "node-version-file") {
+        return ".nvmrc";
+      }
       return "";
     });
     vi.mocked(getBooleanInput).mockReturnValue(false);
@@ -193,7 +213,9 @@ describe("getInputs", () => {
 
   it("should parse node-manager as true", () => {
     vi.mocked(getInput).mockImplementation((name) => {
-      if (name === "node-manager") return "true";
+      if (name === "node-manager") {
+        return "true";
+      }
       return "";
     });
     vi.mocked(getBooleanInput).mockReturnValue(false);
@@ -205,7 +227,9 @@ describe("getInputs", () => {
 
   it("should parse node-manager as false", () => {
     vi.mocked(getInput).mockImplementation((name) => {
-      if (name === "node-manager") return "false";
+      if (name === "node-manager") {
+        return "false";
+      }
       return "";
     });
     vi.mocked(getBooleanInput).mockReturnValue(false);
@@ -226,7 +250,9 @@ describe("getInputs", () => {
 
   it("should reject invalid node-manager values", () => {
     vi.mocked(getInput).mockImplementation((name) => {
-      if (name === "node-manager") return "off";
+      if (name === "node-manager") {
+        return "off";
+      }
       return "";
     });
     vi.mocked(getBooleanInput).mockReturnValue(false);
@@ -236,8 +262,12 @@ describe("getInputs", () => {
 
   it("should reject node-manager false combined with node-version", () => {
     vi.mocked(getInput).mockImplementation((name) => {
-      if (name === "node-manager") return "false";
-      if (name === "node-version") return "22";
+      if (name === "node-manager") {
+        return "false";
+      }
+      if (name === "node-version") {
+        return "22";
+      }
       return "";
     });
     vi.mocked(getBooleanInput).mockReturnValue(false);
@@ -247,8 +277,12 @@ describe("getInputs", () => {
 
   it("should reject node-manager false combined with node-version-file", () => {
     vi.mocked(getInput).mockImplementation((name) => {
-      if (name === "node-manager") return "false";
-      if (name === "node-version-file") return ".nvmrc";
+      if (name === "node-manager") {
+        return "false";
+      }
+      if (name === "node-version-file") {
+        return ".nvmrc";
+      }
       return "";
     });
     vi.mocked(getBooleanInput).mockReturnValue(false);
@@ -258,8 +292,12 @@ describe("getInputs", () => {
 
   it("should allow node-manager true combined with node-version", () => {
     vi.mocked(getInput).mockImplementation((name) => {
-      if (name === "node-manager") return "true";
-      if (name === "node-version") return "22";
+      if (name === "node-manager") {
+        return "true";
+      }
+      if (name === "node-version") {
+        return "22";
+      }
       return "";
     });
     vi.mocked(getBooleanInput).mockReturnValue(false);
@@ -272,7 +310,9 @@ describe("getInputs", () => {
 
   it("should parse cache-dependency-path input", () => {
     vi.mocked(getInput).mockImplementation((name) => {
-      if (name === "cache-dependency-path") return "custom-lock.yaml";
+      if (name === "cache-dependency-path") {
+        return "custom-lock.yaml";
+      }
       return "";
     });
     vi.mocked(getBooleanInput).mockReturnValue(false);
@@ -284,7 +324,9 @@ describe("getInputs", () => {
 
   it("should parse working-directory input", () => {
     vi.mocked(getInput).mockImplementation((name) => {
-      if (name === "working-directory") return "web";
+      if (name === "working-directory") {
+        return "web";
+      }
       return "";
     });
     vi.mocked(getBooleanInput).mockReturnValue(false);

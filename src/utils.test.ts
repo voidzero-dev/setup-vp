@@ -1,3 +1,4 @@
+import type fsModule from "node:fs";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vite-plus/test";
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -24,8 +25,8 @@ vi.mock("@actions/exec", () => ({
 }));
 
 // Mock fs module
-vi.mock("node:fs", async () => {
-  const actual = await vi.importActual<typeof import("node:fs")>("node:fs");
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof fsModule>();
   return {
     ...actual,
     existsSync: vi.fn(),
@@ -33,6 +34,8 @@ vi.mock("node:fs", async () => {
     statSync: vi.fn(),
   };
 });
+
+const readDirectory = vi.mocked<(dir: string) => Array<string>>(readdirSync);
 
 describe("detectLockFile", () => {
   const mockWorkspace = "/test/workspace";
@@ -144,11 +147,7 @@ describe("detectLockFile", () => {
 
   describe("auto-detection", () => {
     it("should detect pnpm-lock.yaml first (highest priority)", () => {
-      vi.mocked(readdirSync).mockReturnValue([
-        "package-lock.json",
-        "pnpm-lock.yaml",
-        "yarn.lock",
-      ] as unknown as ReturnType<typeof readdirSync>);
+      readDirectory.mockReturnValue(["package-lock.json", "pnpm-lock.yaml", "yarn.lock"]);
 
       const result = detectLockFile();
 
@@ -160,10 +159,7 @@ describe("detectLockFile", () => {
     });
 
     it("should detect package-lock.json when pnpm-lock.yaml is absent", () => {
-      vi.mocked(readdirSync).mockReturnValue([
-        "package-lock.json",
-        "yarn.lock",
-      ] as unknown as ReturnType<typeof readdirSync>);
+      readDirectory.mockReturnValue(["package-lock.json", "yarn.lock"]);
 
       const result = detectLockFile();
 
@@ -175,9 +171,7 @@ describe("detectLockFile", () => {
     });
 
     it("should detect npm-shrinkwrap.json", () => {
-      vi.mocked(readdirSync).mockReturnValue(["npm-shrinkwrap.json"] as unknown as ReturnType<
-        typeof readdirSync
-      >);
+      readDirectory.mockReturnValue(["npm-shrinkwrap.json"]);
 
       const result = detectLockFile();
 
@@ -189,9 +183,7 @@ describe("detectLockFile", () => {
     });
 
     it("should detect yarn.lock when higher priority files are absent", () => {
-      vi.mocked(readdirSync).mockReturnValue(["yarn.lock"] as unknown as ReturnType<
-        typeof readdirSync
-      >);
+      readDirectory.mockReturnValue(["yarn.lock"]);
 
       const result = detectLockFile();
 
@@ -203,9 +195,7 @@ describe("detectLockFile", () => {
     });
 
     it("should detect bun.lockb", () => {
-      vi.mocked(readdirSync).mockReturnValue(["bun.lockb"] as unknown as ReturnType<
-        typeof readdirSync
-      >);
+      readDirectory.mockReturnValue(["bun.lockb"]);
 
       const result = detectLockFile();
 
@@ -217,9 +207,7 @@ describe("detectLockFile", () => {
     });
 
     it("should detect bun.lock when bun.lockb is absent", () => {
-      vi.mocked(readdirSync).mockReturnValue(["bun.lock"] as unknown as ReturnType<
-        typeof readdirSync
-      >);
+      readDirectory.mockReturnValue(["bun.lock"]);
 
       const result = detectLockFile();
 
@@ -231,9 +219,7 @@ describe("detectLockFile", () => {
     });
 
     it("should prioritize bun.lockb over bun.lock", () => {
-      vi.mocked(readdirSync).mockReturnValue(["bun.lock", "bun.lockb"] as unknown as ReturnType<
-        typeof readdirSync
-      >);
+      readDirectory.mockReturnValue(["bun.lock", "bun.lockb"]);
 
       const result = detectLockFile();
 
@@ -245,10 +231,7 @@ describe("detectLockFile", () => {
     });
 
     it("should prioritize pnpm-lock.yaml over bun lock files", () => {
-      vi.mocked(readdirSync).mockReturnValue([
-        "bun.lockb",
-        "pnpm-lock.yaml",
-      ] as unknown as ReturnType<typeof readdirSync>);
+      readDirectory.mockReturnValue(["bun.lockb", "pnpm-lock.yaml"]);
 
       const result = detectLockFile();
 
@@ -260,11 +243,7 @@ describe("detectLockFile", () => {
     });
 
     it("should return undefined when no lock files found", () => {
-      vi.mocked(readdirSync).mockReturnValue([
-        "package.json",
-        "src",
-        "README.md",
-      ] as unknown as ReturnType<typeof readdirSync>);
+      readDirectory.mockReturnValue(["package.json", "src", "README.md"]);
 
       const result = detectLockFile();
 
@@ -279,9 +258,9 @@ describe("getConfiguredProjectDir", () => {
   beforeEach(() => {
     vi.stubEnv("GITHUB_WORKSPACE", mockWorkspace);
     vi.mocked(existsSync).mockReturnValue(true);
-    vi.mocked(statSync).mockReturnValue({
+    vi.mocked(statSync, { partial: true }).mockReturnValue({
       isDirectory: () => true,
-    } as ReturnType<typeof statSync>);
+    });
   });
 
   afterEach(() => {
@@ -345,9 +324,9 @@ describe("getConfiguredProjectDir", () => {
   });
 
   it("should throw a clear error when working-directory is not a directory", () => {
-    vi.mocked(statSync).mockReturnValue({
+    vi.mocked(statSync, { partial: true }).mockReturnValue({
       isDirectory: () => false,
-    } as ReturnType<typeof statSync>);
+    });
 
     expect(() =>
       getConfiguredProjectDir({
@@ -375,9 +354,9 @@ describe("resolvePath", () => {
   beforeEach(() => {
     vi.stubEnv("GITHUB_WORKSPACE", mockWorkspace);
     vi.mocked(existsSync).mockReturnValue(true);
-    vi.mocked(statSync).mockReturnValue({
+    vi.mocked(statSync, { partial: true }).mockReturnValue({
       isDirectory: () => true,
-    } as ReturnType<typeof statSync>);
+    });
   });
 
   afterEach(() => {
@@ -450,9 +429,9 @@ describe("getInstallCwd", () => {
   beforeEach(() => {
     vi.stubEnv("GITHUB_WORKSPACE", mockWorkspace);
     vi.mocked(existsSync).mockReturnValue(true);
-    vi.mocked(statSync).mockReturnValue({
+    vi.mocked(statSync, { partial: true }).mockReturnValue({
       isDirectory: () => true,
-    } as ReturnType<typeof statSync>);
+    });
   });
 
   afterEach(() => {

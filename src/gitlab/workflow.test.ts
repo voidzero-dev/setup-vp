@@ -1,23 +1,30 @@
-import { spawnSync, type SpawnSyncReturns } from "node:child_process";
+import { spawnSync } from "node:child_process";
+import type { SpawnSyncReturns } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import { parse as parseYaml } from "yaml";
 
-const workflow = parseYaml(
-  readFileSync(new URL("../../.github/workflows/gitlab-e2e.yml", import.meta.url), "utf8"),
-);
-const steps = workflow.jobs["gitlab-e2e"].steps as Array<{
+interface WorkflowStep {
   id?: string;
   uses?: string;
   env?: Record<string, string>;
   run: string;
-}>;
+}
+
+const workflow: {
+  on: { pull_request: unknown; workflow_dispatch: { inputs: { pull_request: unknown } } };
+  permissions: object;
+  jobs: { "gitlab-e2e": { if: string; steps: Array<WorkflowStep> } };
+} = parseYaml(
+  readFileSync(new URL("../../.github/workflows/gitlab-e2e.yml", import.meta.url), "utf8"),
+);
+const steps = workflow.jobs["gitlab-e2e"].steps;
 const parameters = steps.find((step) => step.id === "parameters")!;
 const headSha = "a".repeat(40);
 const baseSha = "b".repeat(40);
-const tempDirs: string[] = [];
+const tempDirs: Array<string> = [];
 
 type ParameterResult = SpawnSyncReturns<string> & {
   outputs: Record<string, string>;
@@ -35,7 +42,9 @@ function resolveParameters(overrides: Record<string, string | undefined> = {}): 
   tempDirs.push(dir);
   const output = join(dir, "output");
   const calls = join(dir, "calls");
-  for (const file of [output, calls]) writeFileSync(file, "");
+  for (const file of [output, calls]) {
+    writeFileSync(file, "");
+  }
   writeFileSync(
     join(dir, "gh"),
     `#!/usr/bin/env bash
@@ -94,7 +103,7 @@ describe("GitLab E2E requests", () => {
       expect.objectContaining({ required: false, default: "" }),
     );
     expect(Object.keys(workflow.jobs)).toEqual(["gitlab-e2e"]);
-    expect(workflow.jobs["gitlab-e2e"].if.replace(/\s+/g, " ")).toBe(
+    expect(workflow.jobs["gitlab-e2e"].if.replaceAll(/\s+/g, " ")).toBe(
       "(github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || " +
         "(github.event_name == 'pull_request' && github.event.action == 'labeled' && " +
         "github.event.label.name == 'run-e2e' && " +

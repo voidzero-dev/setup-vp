@@ -6,8 +6,8 @@ import { dirname, join } from "node:path";
 import { createToolchainCachePlan } from "./toolchain-cache.js";
 import { createPackageManagerCachePlan, validatePackageManager } from "./package-manager-cache.js";
 
-vi.mock("node:child_process", async (original) => ({
-  ...(await original<typeof import("node:child_process")>()),
+vi.mock(import("node:child_process"), async (original) => ({
+  ...(await original()),
   execFileSync: vi.fn(),
 }));
 
@@ -139,8 +139,9 @@ describe.each(["linux", "win32"] as const)("%s package manager validation", (pla
   ])("probes the cached %s JS entry with the managed Node runtime", (name, alias, script) => {
     const plan = fixture(name, platform).create()!;
     const bin = join(plan.path, name, "bin");
-    for (const stem of [name, alias])
+    for (const stem of [name, alias]) {
       write(join(bin, `${stem}${platform === "win32" ? ".cmd" : ""}`));
+    }
     write(join(bin, script));
     expect(validatePackageManager(plan, platform)).toBe(true);
     expect(execFileSync).toHaveBeenCalledWith(
@@ -160,8 +161,9 @@ describe.each(["linux", "win32"] as const)("%s package manager validation", (pla
     const plan = fixture(name, platform).create()!;
     const bin = join(plan.path, name, "bin");
     const native = join(bin, `${name}.native${platform === "win32" ? ".exe" : ""}`);
-    for (const stem of [name, alias])
+    for (const stem of [name, alias]) {
       write(join(bin, `${stem}${platform === "win32" ? ".exe" : ""}`));
+    }
     write(native);
     expect(validatePackageManager(plan, platform)).toBe(true);
     expect(execFileSync).toHaveBeenCalledWith(native, ["--version"], expect.any(Object));

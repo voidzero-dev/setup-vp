@@ -15,18 +15,20 @@ vi.mock("../ci/process.js", () => ({
   runWithOutput: vi.fn(async () => ({ exitCode: 0, stdout: "", stderr: "" })),
 }));
 vi.mock("../ci/install-viteplus.js", () => ({ installVitePlus: vi.fn(async () => {}) }));
-vi.mock("../ci/install-sfw.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../ci/install-sfw.js")>();
+vi.mock(import("../ci/install-sfw.js"), async (importOriginal) => {
+  const actual = await importOriginal();
   return { ...actual, setupSfw: vi.fn(actual.setupSfw) };
 });
 
-const directories: string[] = [];
+const directories: Array<string> = [];
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.clearAllMocks();
   vi.mocked(commandPath).mockReset();
   vi.restoreAllMocks();
-  for (const dir of directories.splice(0)) rmSync(dir, { recursive: true, force: true });
+  for (const dir of directories.splice(0)) {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 function mockVp(version: string, envCurrent: string | undefined) {
@@ -35,48 +37,65 @@ function mockVp(version: string, envCurrent: string | undefined) {
   );
 }
 
-function callOrder(mock: { calls: unknown[][]; invocationCallOrder: number[] }, args: string) {
+function callOrder(
+  mock: { calls: Array<Array<unknown>>; invocationCallOrder: Array<number> },
+  args: string,
+) {
   const index = mock.calls.findIndex(
     (call) => Array.isArray(call[1]) && call[1].join(" ") === args,
   );
   expect(index, args).not.toBe(-1);
-  return mock.invocationCallOrder[index]!;
+  return mock.invocationCallOrder[index];
+}
+
+function fixture() {
+  const root = mkdtempSync(path.join(tmpdir(), "setup-vp-gitlab-lifecycle-"));
+  directories.push(root);
+  vi.stubEnv("PATH", process.env.PATH);
+  mkdirSync(path.join(root, "app"));
+  for (const name of [
+    "VERSION",
+    "VERSION_FILE",
+    "NODE_VERSION",
+    "NODE_VERSION_FILE",
+    "PACKAGE_MANAGER",
+    "NODE_MANAGER",
+    "CACHE",
+    "CACHE_SAVE",
+    "REGISTRY_URL",
+    "SCOPE",
+    "SFW",
+    "SFW_CACHE_DIR",
+    "INSTALLED_VERSION",
+    "CACHE_HIT",
+    "INSTALLED_NODE_VERSION",
+    "PACKAGE_MANAGER_NAME",
+    "PACKAGE_MANAGER_VERSION",
+  ]) {
+    vi.stubEnv("SETUP_VP_" + name, "");
+  }
+  vi.stubEnv("CI_PROJECT_DIR", root);
+  vi.stubEnv("SETUP_VP_WORKING_DIRECTORY", "app");
+  vi.stubEnv("SETUP_VP_RUN_INSTALL", "false");
+  vi.stubEnv("SETUP_VP_ENV_FILE", path.join(root, "shell.env"));
+  vi.stubEnv("SETUP_VP_ENV_FORMAT", "");
+  mockVp("0.3.1", "{}");
+  return root;
 }
 
 describe("GitLab setup parity", () => {
-  function fixture() {
-    const root = mkdtempSync(path.join(tmpdir(), "setup-vp-gitlab-lifecycle-"));
-    directories.push(root);
-    vi.stubEnv("PATH", process.env.PATH);
-    mkdirSync(path.join(root, "app"));
-    for (const name of [
-      "VERSION",
-      "VERSION_FILE",
-      "NODE_VERSION",
-      "NODE_VERSION_FILE",
-      "PACKAGE_MANAGER",
-      "NODE_MANAGER",
-      "CACHE",
-      "CACHE_SAVE",
-      "REGISTRY_URL",
-      "SCOPE",
-      "SFW",
-      "SFW_CACHE_DIR",
-      "INSTALLED_VERSION",
-      "CACHE_HIT",
-      "INSTALLED_NODE_VERSION",
-      "PACKAGE_MANAGER_NAME",
-      "PACKAGE_MANAGER_VERSION",
-    ])
-      vi.stubEnv("SETUP_VP_" + name, "");
-    vi.stubEnv("CI_PROJECT_DIR", root);
-    vi.stubEnv("SETUP_VP_WORKING_DIRECTORY", "app");
-    vi.stubEnv("SETUP_VP_RUN_INSTALL", "false");
-    vi.stubEnv("SETUP_VP_ENV_FILE", path.join(root, "shell.env"));
-    vi.stubEnv("SETUP_VP_ENV_FORMAT", "");
-    mockVp("0.3.1", "{}");
-    return root;
-  }
+  it("rejects invalid cache state before saving a snapshot", async () => {
+    const root = fixture();
+    writeFileSync(
+      path.join(root, ".setup-vp-cache-state.json"),
+      JSON.stringify({
+        ready: true,
+        lockFile: 123,
+      }),
+    );
+
+    await expect(main("save-cache")).rejects.toThrow("Invalid GitLab cache state");
+  });
 
   it("resolves project pins and Node files before setup and exports only public dotenv outputs", async () => {
     const root = fixture();
@@ -125,7 +144,7 @@ describe("GitLab setup parity", () => {
   it("passes discovered Node to the GitLab installer without creating a session override", async () => {
     const root = fixture();
     writeFileSync(path.join(root, "app/.node-version"), "22.18.0");
-    const actual = await vi.importActual<typeof import("../ci/install-viteplus.js")>(
+    const actual = await vi.importActual<{ installVitePlus: typeof installVitePlus }>(
       "../ci/install-viteplus.js",
     );
     vi.mocked(installVitePlus).mockImplementationOnce((version, options) =>
@@ -133,9 +152,9 @@ describe("GitLab setup parity", () => {
         ...options,
         runInstall: (_url, env) => {
           expect(env.VP_SETUP_NODE_VERSION).toBe("22.18.0");
-          writeFileSync(env.VP_SETUP_NODE_VERSION_FILE!, "22.18.0");
+          writeFileSync(env.VP_SETUP_NODE_VERSION_FILE, "22.18.0");
           writeFileSync(
-            env.SETUP_VP_DIRS_FILE!,
+            env.SETUP_VP_DIRS_FILE,
             `data\t${root}\nbin\t${path.join(root, "bin")}\ncache\t${root}\nconfig\t${root}\nstate\t${root}\n`,
           );
           return 0;
@@ -244,8 +263,9 @@ describe("GitLab setup parity", () => {
     vi.stubEnv("PNPM_CONFIG_USERCONFIG", undefined);
 
     await main();
-    if (process.env.NPM_CONFIG_USERCONFIG)
+    if (process.env.NPM_CONFIG_USERCONFIG) {
       directories.push(path.dirname(process.env.NPM_CONFIG_USERCONFIG));
+    }
 
     expect(process.env.NPM_CONFIG_USERCONFIG).toBeUndefined();
     expect(process.env.PNPM_CONFIG_USERCONFIG).toBeUndefined();
@@ -311,8 +331,7 @@ describe("GitLab setup parity", () => {
         writeFileSync(file, "sfw binary");
       });
       vi.mocked(setupSfw).mockImplementationOnce(async (entries, options) => {
-        const actual =
-          await vi.importActual<typeof import("../ci/install-sfw.js")>("../ci/install-sfw.js");
+        const actual = await vi.importActual<{ setupSfw: typeof setupSfw }>("../ci/install-sfw.js");
         return actual.setupSfw(entries, {
           ...options,
           platform: "linux",
@@ -423,8 +442,11 @@ describe("package-manager modes", () => {
       vi.mocked(getCommandOutput).mockReturnValue("vp v0.3.0");
       const runFn = vi.fn();
       const apply = () => applyEnvironmentModes({ SETUP_VP_PACKAGE_MANAGER: input }, runFn);
-      if (input === undefined) apply();
-      else expect(apply).toThrow("package-manager configuration requires Vite+ 0.3.1 or newer");
+      if (input === undefined) {
+        apply();
+      } else {
+        expect(apply).toThrow("package-manager configuration requires Vite+ 0.3.1 or newer");
+      }
       expect(runFn).not.toHaveBeenCalled();
     },
   );

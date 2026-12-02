@@ -1,3 +1,4 @@
+import { stringField } from "./object.js";
 import { supportsScopedEnv } from "./node-manager.js";
 import type { LogFn } from "./types.js";
 
@@ -11,11 +12,6 @@ export interface CurrentEnv {
   packageManagerVersion: string;
 }
 
-interface CurrentEnvJson {
-  node?: { version?: unknown };
-  package_manager?: { name?: unknown; version?: unknown };
-}
-
 /**
  * Read the Node.js and package-manager versions Vite+ resolved from
  * `vp env current --json`. Values that cannot be read are "unknown".
@@ -25,20 +21,22 @@ export async function readEnvCurrent(
   runEnvCurrent: () => string | undefined | Promise<string | undefined>,
   logWarning: LogFn,
 ): Promise<CurrentEnv> {
-  let current: CurrentEnvJson | null = null;
+  let current: unknown;
   if (supportsEnvCurrent(versionOutput)) {
     try {
       const output = await runEnvCurrent();
-      if (output === undefined) throw new Error("vp env current --json failed");
-      current = JSON.parse(output) as CurrentEnvJson | null;
+      if (output === undefined) {
+        throw new Error("vp env current --json failed");
+      }
+      current = JSON.parse(output);
     } catch (error) {
       logWarning(`Could not read the Node.js and package manager versions: ${String(error)}`);
     }
   }
   return {
-    nodeVersion: plainValue(current?.node?.version),
-    packageManager: plainValue(current?.package_manager?.name),
-    packageManagerVersion: plainValue(current?.package_manager?.version),
+    nodeVersion: plainValue(stringField(current, "node", "version")),
+    packageManager: plainValue(stringField(current, "package_manager", "name")),
+    packageManagerVersion: plainValue(stringField(current, "package_manager", "version")),
   };
 }
 
@@ -53,6 +51,6 @@ function supportsEnvCurrent(versionOutput: string): boolean {
 }
 
 // Values are written to a GitLab dotenv report, so accept only plain names and versions.
-function plainValue(value: unknown): string {
-  return typeof value === "string" && PLAIN_VALUE_RE.test(value) ? value : "unknown";
+function plainValue(value: string | undefined): string {
+  return value && PLAIN_VALUE_RE.test(value) ? value : "unknown";
 }

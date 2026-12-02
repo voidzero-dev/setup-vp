@@ -5,18 +5,22 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vite-plus/test";
 import { parse as parseYaml } from "yaml";
+import manifest from "../../package.json" with { type: "json" };
 
 const templatePath = fileURLToPath(new URL("../../azure/setup-vp.yml", import.meta.url));
 const template = readFileSync(templatePath, "utf8");
-const docs = parseYaml(template);
-const { version } = JSON.parse(
-  readFileSync(new URL("../../package.json", import.meta.url), "utf8"),
-) as { version: string };
+const docs: {
+  steps: Array<{
+    displayName?: string;
+    bash?: string;
+    powershell?: string;
+    env?: Record<string, string>;
+  }>;
+  parameters: Array<{ name: string; type: string; default: unknown }>;
+} = parseYaml(template);
 
 type Shell = "bash" | "powershell";
-const prepareSteps = docs.steps.filter((step: { displayName?: string }) =>
-  step.displayName?.startsWith("setup-vp prepare"),
-) as Array<{ bash?: string; powershell?: string; env: Record<string, string> }>;
+const prepareSteps = docs.steps.filter((step) => step.displayName?.startsWith("setup-vp prepare"));
 
 function prepareStep(shell: Shell) {
   return prepareSteps.find((step) => step[shell])!;
@@ -29,8 +33,9 @@ function runPrepare(shell: Shell, setupRef: string) {
   const marker = join(directory, "injected");
   // Render the real template source as Azure would, so reintroducing inline
   // parameter interpolation makes the injection payloads executable again.
-  const script = prepareStep(shell)
-    [shell]!.replaceAll("${{ parameters.setupRef }}", () => setupRef)
+  const shellScript = prepareStep(shell)[shell]!;
+  const script = shellScript
+    .replaceAll("${{ parameters.setupRef }}", () => setupRef)
     .replaceAll("$(Agent.TempDirectory)", () => directory);
   const prelude =
     shell === "bash"
@@ -82,12 +87,7 @@ function Invoke-WebRequest {
 
 describe("azure/setup-vp.yml", () => {
   it("declares the documented parameters with defaults", () => {
-    const parameters = docs.parameters as Array<{
-      name: string;
-      type: string;
-      default: unknown;
-    }>;
-    const byName = Object.fromEntries(parameters.map((entry) => [entry.name, entry]));
+    const byName = Object.fromEntries(docs.parameters.map((entry) => [entry.name, entry]));
 
     expect(byName.version).toMatchObject({ type: "string", default: "" });
     expect(byName.versionFile).toMatchObject({ type: "string", default: "" });
@@ -100,7 +100,7 @@ describe("azure/setup-vp.yml", () => {
     expect(byName.registryUrl).toMatchObject({ type: "string", default: "" });
     expect(byName.authEnv).toMatchObject({ type: "object", default: {} });
     expect(byName.scope).toMatchObject({ type: "string", default: "" });
-    expect(byName.setupRef).toMatchObject({ type: "string", default: `v${version}` });
+    expect(byName.setupRef).toMatchObject({ type: "string", default: `v${manifest.version}` });
     expect(byName.nodeVersion).toMatchObject({ type: "string", default: "" });
     expect(byName.packageManager).toMatchObject({ type: "object", default: "" });
     expect(byName.nodeManager).toMatchObject({ type: "string", default: "" });
@@ -109,8 +109,7 @@ describe("azure/setup-vp.yml", () => {
   });
 
   it("orders UseNode, prepare, Cache@2, and finalize", () => {
-    const steps = docs.steps as Array<Record<string, unknown>>;
-    const flattened = JSON.stringify(steps);
+    const flattened = JSON.stringify(docs.steps);
     expect(flattened).toContain("UseNode@1");
     expect(flattened).toContain("setup-vp prepare");
     expect(flattened).toContain("Cache@2");
@@ -155,7 +154,7 @@ describe("azure/setup-vp.yml", () => {
     "passes setupRef only through %s's environment",
     (shell) => {
       const step = prepareStep(shell);
-      expect(step.env.SETUP_VP_SETUP_REF).toBe("${{ parameters.setupRef }}");
+      expect(step.env?.SETUP_VP_SETUP_REF).toBe("${{ parameters.setupRef }}");
       expect(step[shell]).not.toContain("${{");
     },
   );
@@ -164,19 +163,21 @@ describe("azure/setup-vp.yml", () => {
     describe.skipIf((shell === "powershell") !== (process.platform === "win32"))(
       `${shell} prepare`,
       () => {
-        it.each([`v${version}`, "a".repeat(40), "refs/tags/v1.21.1", "feature/test_ref-1"])(
-          "downloads and runs the bootstrap for %s",
-          (setupRef) => {
-            const result = runPrepare(shell, setupRef);
-            expect(result.status, result.stderr).toBe(0);
-            const extension = shell === "bash" ? "sh" : "ps1";
-            expect(result.download).toBe(
-              `https://raw.githubusercontent.com/voidzero-dev/setup-vp/${setupRef}/azure/bootstrap.${extension}`,
-            );
-            expect(result.bootstrap).toBe(setupRef);
-            expect(result.injected).toBe(false);
-          },
-        );
+        it.each([
+          `v${manifest.version}`,
+          "a".repeat(40),
+          "refs/tags/v1.21.1",
+          "feature/test_ref-1",
+        ])("downloads and runs the bootstrap for %s", (setupRef) => {
+          const result = runPrepare(shell, setupRef);
+          expect(result.status, result.stderr).toBe(0);
+          const extension = shell === "bash" ? "sh" : "ps1";
+          expect(result.download).toBe(
+            `https://raw.githubusercontent.com/voidzero-dev/setup-vp/${setupRef}/azure/bootstrap.${extension}`,
+          );
+          expect(result.bootstrap).toBe(setupRef);
+          expect(result.injected).toBe(false);
+        });
 
         it.each([
           "",

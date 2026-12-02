@@ -136,8 +136,9 @@ export function findSfwOnPath(): string | null {
 // fail the handshake; that's a documented requirement, not something we guard
 // against here.
 export async function setupSfw(inputs: Inputs): Promise<InstallCommand> {
-  if (!resolveSfwEnabled(inputs.sfw, inputs.version, warning))
+  if (!resolveSfwEnabled(inputs.sfw, inputs.version, warning)) {
     return { executable: "vp", sfw: false };
+  }
 
   if (inputs.runInstall.length === 0) {
     info("sfw was requested but `run-install` is disabled; sfw will not be invoked.");

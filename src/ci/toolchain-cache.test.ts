@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, assert, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -12,8 +12,8 @@ import {
 } from "./toolchain-cache.js";
 import type { ToolchainCachePlan } from "./toolchain-cache.js";
 
-vi.mock("node:child_process", async (original) => ({
-  ...(await original<typeof import("node:child_process")>()),
+vi.mock(import("node:child_process"), async (original) => ({
+  ...(await original()),
   execFileSync: vi.fn(),
 }));
 
@@ -116,8 +116,9 @@ describe("toolchain cache selection", () => {
         "x64",
         "glibc",
       ),
-    ])
+    ]) {
       expect(other?.key).not.toBe(key);
+    }
   });
   it("uses explicit roots, legacy installations and split defaults as hints", () => {
     delete env.VP_HOME;
@@ -193,13 +194,21 @@ describe.each(["linux", "win32"] as const)("%s payload validation", (platform) =
     writeFixture(join(cachePlan.payload, "bin/vp-shim.exe"));
     mkdirSync(cachePlan.runtime, { recursive: true });
     vi.mocked(execFileSync).mockImplementation((file, args, opts) => {
-      if (file === process.execPath) return JSON.stringify([native]);
-      if (String(file).startsWith(cachePlan.runtime)) return `v${nodeVersion}\n`;
-      const e = (opts as { env: NodeJS.ProcessEnv }).env;
-      if (e.VP_SELF_SETUP_SUPPORT_CHECK) return "vite-plus-self-setup-v1\n";
-      if (e.VP_DUMP_DIRS)
+      if (file === process.execPath) {
+        return JSON.stringify([native]);
+      }
+      if (String(file).startsWith(cachePlan.runtime)) {
+        return `v${nodeVersion}\n`;
+      }
+      assert.isDefined(opts?.env, "Expected the cached vp binary to receive an environment");
+      const { env } = opts;
+      if (env.VP_SELF_SETUP_SUPPORT_CHECK) {
+        return "vite-plus-self-setup-v1\n";
+      }
+      if (env.VP_DUMP_DIRS) {
         return `data\t${data}\nbin\t${data}/bin\nconfig\t${data}\ncache\t${data}/cache\nstate\t${data}\n`;
-      return (args as string[]).includes("--version") ? `vp v${binaryVersion}\n` : "";
+      }
+      return Array.isArray(args) && args.includes("--version") ? `vp v${binaryVersion}\n` : "";
     });
   });
   it("checks native artifacts without requiring restored configuration or shims", () => {

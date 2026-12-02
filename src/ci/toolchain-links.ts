@@ -20,7 +20,7 @@ function inside(root: string, path: string): boolean {
 // links. Store their relative destinations and recreate them after extraction.
 export function recordToolchainLinks(payload: string): () => void {
   const root = realpathSync(payload);
-  const links: [string, string][] = [];
+  const links: Array<[string, string]> = [];
   function visit(directory: string): void {
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
       const path = join(directory, entry.name);
@@ -45,7 +45,9 @@ export function restoreToolchainLinks(payload: string): void {
   const root = realpathSync(payload);
   const manifest = join(root, MANIFEST);
   const entries: unknown = JSON.parse(readFileSync(manifest, "utf8"));
-  if (!Array.isArray(entries)) throw new Error("Invalid toolchain link manifest");
+  if (!Array.isArray(entries)) {
+    throw new Error("Invalid toolchain link manifest");
+  }
   for (const entry of entries) {
     if (
       !Array.isArray(entry) ||
@@ -54,7 +56,7 @@ export function restoreToolchainLinks(payload: string): void {
     ) {
       throw new Error("Invalid toolchain link entry");
     }
-    const [linkName, targetName] = entry as [string, string];
+    const [linkName, targetName] = entry;
     const link = resolve(root, linkName);
     const target = resolve(root, targetName);
     const parent = realpathSync(dirname(link));

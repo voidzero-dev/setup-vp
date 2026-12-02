@@ -71,7 +71,9 @@ switch (process.argv[2]) {
         "INPUT_CACHE-SAVE": "false",
         INPUT_SFW: "false",
       };
-      for (const key of overrides) delete env[key];
+      for (const key of overrides) {
+        delete env[key];
+      }
       env[override] = "no";
       const output = execFileSync(process.execPath, [bundle], {
         cwd: project,

@@ -1,9 +1,8 @@
+import manifest from "../package.json" with { type: "json" };
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vite-plus/test";
 
-const { version } = JSON.parse(
-  readFileSync(new URL("../package.json", import.meta.url), "utf8"),
-) as { version: string };
+const { version } = manifest;
 const releaseRef = `v${version}`;
 
 describe("release bootstrap defaults", () => {

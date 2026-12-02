@@ -5,18 +5,14 @@ export function createInstallerEnvironment(
   version: string,
   parentEnv: NodeJS.ProcessEnv,
   nodeEnv: Record<string, string>,
-): { env: Record<string, string>; dirsFile: string | undefined } {
-  const env: Record<string, string> = {
-    ...Object.fromEntries(
-      Object.entries(parentEnv).filter(
-        (entry): entry is [string, string] => entry[1] !== undefined,
-      ),
-    ),
-    ...nodeEnv,
-    VP_VERSION: version,
-    // Keep compatibility with releases before the VP_* variable rename.
-    VITE_PLUS_VERSION: version,
-  };
+) {
+  const env = Object.fromEntries(
+    Object.entries(parentEnv).filter((entry): entry is [string, string] => entry[1] !== undefined),
+  );
+  Object.assign(env, nodeEnv);
+  env.VP_VERSION = version;
+  // Keep compatibility with releases before the VP_* variable rename.
+  env.VITE_PLUS_VERSION = version;
   const dirsFile = supportsVitePlusDirs(version) ? createVitePlusDirsFile() : undefined;
   if (dirsFile) {
     env.VP_VPDIRS_AWARE = "1";
@@ -26,6 +22,8 @@ export function createInstallerEnvironment(
     delete env[VP_DIRS_FILE_ENV];
   }
   const prVersion = pkgPrNewCommitSha(version);
-  if (prVersion) env.VP_PR_VERSION = prVersion;
+  if (prVersion) {
+    env.VP_PR_VERSION = prVersion;
+  }
   return { env, dirsFile };
 }

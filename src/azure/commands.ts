@@ -21,9 +21,15 @@ export function setVariable(
   options: { isOutput?: boolean; isReadonly?: boolean; isSecret?: boolean } = {},
 ): void {
   const parts = [`variable=${name}`];
-  if (options.isOutput) parts.push("isOutput=true");
-  if (options.isReadonly) parts.push("isReadonly=true");
-  if (options.isSecret) parts.push("issecret=true");
+  if (options.isOutput) {
+    parts.push("isOutput=true");
+  }
+  if (options.isReadonly) {
+    parts.push("isReadonly=true");
+  }
+  if (options.isSecret) {
+    parts.push("issecret=true");
+  }
   process.stdout.write(
     `##vso[task.setvariable ${parts.join(";")}]${escapeLoggingCommandData(value)}\n`,
   );

@@ -4,11 +4,19 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 import { parseAllDocuments } from "yaml";
+import { z } from "zod/mini";
+import manifest from "../../package.json" with { type: "json" };
 
-const { version } = JSON.parse(
-  readFileSync(new URL("../../package.json", import.meta.url), "utf8"),
-) as { version: string };
-const releaseRef = `v${version}`;
+const releaseRef = `v${manifest.version}`;
+const inputSchema = z.looseObject({
+  default: z.union([z.string(), z.boolean()]),
+  type: z.optional(z.string()),
+  regex: z.optional(z.string()),
+  options: z.optional(z.array(z.string())),
+});
+const inputsSchema = z.record(z.string(), inputSchema);
+const variablesSchema = z.record(z.string(), z.object({ value: z.string(), expand: z.boolean() }));
+const envSchema = z.record(z.string(), z.string());
 
 function readTemplate(name: string) {
   const text = readFileSync(new URL("../../gitlab/" + name, import.meta.url), "utf8");
@@ -16,7 +24,7 @@ function readTemplate(name: string) {
     customTags: [{ tag: "!reference", collection: "seq", resolve: (value) => value }],
   });
   expect(docs.flatMap((doc) => doc.errors)).toEqual([]);
-  return { text, inputs: docs[0]!.toJSON().spec.inputs, jobs: docs[1]!.toJSON() };
+  return { text, inputs: inputsSchema.parse(docs[0].toJSON().spec.inputs), jobs: docs[1].toJSON() };
 }
 
 type Shell = "bash" | "sh" | "powershell";
@@ -41,11 +49,11 @@ function runInputAssignments(
     shell === "powershell" ? "setup-vp-windows.yml" : "setup-vp.yml",
   );
   const values = Object.fromEntries(
-    Object.entries(inputs).map(([name, input]) => [name, (input as { default: unknown }).default]),
+    Object.entries(inputs).map(([name, input]) => [name, input.default]),
   );
   Object.assign(values, overrides);
   const interpolate = (value: string) =>
-    value.replace(/\$\[\[ inputs\.([a-z-]+) \]\]/g, (_, name: string) => String(values[name]));
+    value.replaceAll(/\$\[\[ inputs\.([a-z-]+) \]\]/g, (_, name: string) => String(values[name]));
   const setup = jobs[".setup-vp"];
   const directory = mkdtempSync(join(tmpdir(), "setup-vp-gitlab-inputs-"));
   const marker = join(directory, "injected");
@@ -68,12 +76,15 @@ function runInputAssignments(
   );
   const env = { ...process.env };
   for (const name of Object.keys(env)) {
-    if (name.startsWith("SETUP_VP_")) delete env[name];
+    if (name.startsWith("SETUP_VP_")) {
+      delete env[name];
+    }
   }
   // Component inputs must still replace pre-existing runtime variables.
-  for (const name of runtimeInputs) env[envName(name)] = "ignored";
-  for (const [name, variable] of Object.entries(setup.variables ?? {})) {
-    const value = variable as { value: string; expand: boolean };
+  for (const name of runtimeInputs) {
+    env[envName(name)] = "ignored";
+  }
+  for (const [name, value] of Object.entries(variablesSchema.parse(setup.variables))) {
     expect(value.expand).toBe(false);
     env[name] = interpolate(value.value);
   }
@@ -98,7 +109,7 @@ function runInputAssignments(
     expect(result.error).toBeUndefined();
     expect(existsSync(marker)).toBe(false);
     expect(result.status, result.stderr).toBe(0);
-    return JSON.parse(result.stdout);
+    return envSchema.parse(JSON.parse(result.stdout));
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
@@ -157,8 +168,8 @@ describe("GitLab native templates", () => {
       expect(cached.cache.fallback_keys).toEqual([
         "setup-vp-v2-$[[ inputs.cache-namespace ]]-$CI_JOB_NAME_SLUG-$CI_DEFAULT_BRANCH",
       ]);
-      expect(cached.after_script.join("\n")).toContain("save-cache");
-      expect(cached.cache.paths.join("\n")).not.toContain("env");
+      expect(z.array(z.string()).parse(cached.after_script).join("\n")).toContain("save-cache");
+      expect(z.array(z.string()).parse(cached.cache.paths).join("\n")).not.toContain("env");
     },
   );
 
@@ -215,7 +226,9 @@ describe("GitLab native templates", () => {
         ])("preserves empty and special-character input values: %j", (value) => {
           const values = Object.fromEntries(unrestrictedInputs.map((name) => [name, value]));
           const result = runInputAssignments(shell, values);
-          for (const name of unrestrictedInputs) expect(result[envName(name)]).toBe(value);
+          for (const name of unrestrictedInputs) {
+            expect(result[envName(name)]).toBe(value);
+          }
         });
 
         it("preserves structured inputs and handles validated boolean and cache inputs", () => {
