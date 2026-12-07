@@ -175,10 +175,12 @@ An `mr` run posts a PR comment only when a check fails. Cloudflare CI cannot upd
 
 - Every runner uses the managed `workflows/node` image. It has Node.js 24, Corepack (pnpm and yarn), `git`, `jq`, `curl`, and build-essential. GitHub CI uses `lts/*` from `.node-version`.
 - The `checkout` step fetches the commit from GitHub with `git fetch --depth 1`. The repository is public, so this needs no token, also for the head of a fork PR. The `build` job compares `dist/` with `git diff --exit-code`, the same as `test.yml`.
-- The `install` step gets only `package.json`, `pnpm-lock.yaml`, and `pnpm-workspace.yaml`, and saves `node_modules` for the jobs. It uses the runner cache, so a run skips it while those files do not change. The cache keeps results for 7 days. `output.installCached` in the run result shows whether the install came from the cache.
+- The `install` step gets only `package.json`, `pnpm-lock.yaml`, and `pnpm-workspace.yaml`, and saves `node_modules` for the jobs. It uses the runner cache, so a run skips it while those files do not change. `output.installCached` in the run result shows whether the install came from the cache.
+- The install cache key includes the Monday (UTC) of the current week, so the install runs again at least once a week. A cached result and its `node_modules` both last 7 days. Without the weekly key, a cache hit near the end of those 7 days could return a `node_modules` that expires before the jobs restore it.
 - The install uses `pnpm install --ignore-scripts`. The root `prepare` script (`vp config`) sets up Git hooks, and the install step has no repository to set them up in. The repository allows no dependency build scripts, so the flag skips nothing else.
 - If the checkout or the install fails, both checks fail with the error. These steps retry 2 times, because network errors can cause them.
-- `@cloudflare/workers-types` does not include `step.runner()`. [`runner.d.ts`](.cloudflare/ci/src/runner.d.ts) declares it with the result that the runtime returns, `logs: { data, truncated }`. The Cloudflare CI docs show `logs.stdout` and `logs.stderr` instead.
+- The jobs use `allowFailure: true` and retry 2 times. A failing command returns its exit code and does not run again. A runner failure, such as a container that does not start, runs the job again.
+- `@cloudflare/workers-types` does not include `step.runner()`. [`runner.d.ts`](.cloudflare/ci/src/runner.d.ts) has the declarations from the `step.runner()` reference in the Cloudflare CI docs.
 
 ## Dependency Updates
 

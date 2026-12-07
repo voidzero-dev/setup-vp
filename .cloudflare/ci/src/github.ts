@@ -29,7 +29,9 @@ export async function pullRequestHead(env: Env, mr: number) {
     `https://api.github.com/repos/${env.GITHUB_REPO}/commits/refs/pull/${mr}/head`,
     { headers: GITHUB_HEADERS },
   );
-  if (!response.ok) throw new Error(`GitHub returned ${response.status}`);
+  if (!response.ok) {
+    throw new Error(`GitHub returned ${response.status}`);
+  }
   const { sha } = await response.json<{ sha: string }>();
   return sha;
 }
