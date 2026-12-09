@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
-import { parse as parseYaml } from "yaml";
+import { parseAllDocuments } from "yaml";
 import { hasField, isObject, stringField } from "./object.js";
 import { detectLockFile } from "./cache.js";
 import { DISPLAY_NAME, PACKAGE_NAME, LockFileType } from "./types.js";
@@ -213,9 +213,15 @@ function npmPackageDeclaresVitePlus(node: unknown): boolean {
 // version, possibly with a `(peer)` suffix); fall back to scanning the
 // `packages` keys for lockfiles without a matching importer.
 function fromPnpmLock(content: string, subPath: string): string | undefined {
+  // pnpm 12 writes its own packageManagerDependencies as a first YAML document
+  // and the project lockfile last; older lockfiles have a single document.
+  const yamlDoc = parseAllDocuments(content).at(-1);
+  if (!yamlDoc || yamlDoc.errors.length > 0) {
+    return undefined;
+  }
   let doc: unknown;
   try {
-    doc = parseYaml(content);
+    doc = yamlDoc.toJS();
   } catch {
     return undefined;
   }
@@ -241,7 +247,8 @@ function fromPnpmLock(content: string, subPath: string): string | undefined {
   if (rootVersion) {
     return rootVersion;
   }
-  const match = content.match(PNPM_PACKAGE_VERSION_RE);
+  // Scan only the selected document, not pnpm's own packages in an earlier one.
+  const match = content.slice(yamlDoc.range[0], yamlDoc.range[2]).match(PNPM_PACKAGE_VERSION_RE);
   return match?.[1];
 }
 
