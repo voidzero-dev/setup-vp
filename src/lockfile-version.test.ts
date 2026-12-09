@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vite-plus/test";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join, normalize } from "node:path";
-import { debug } from "@actions/core";
+import { debug, info } from "@actions/core";
 import {
   parseVitePlusVersionFromLockfile,
   tryResolveVitePlusVersionFromLockfile,
@@ -225,6 +225,55 @@ describe("parseVitePlusVersionFromLockfile", () => {
       ).toBe("0.1.24");
     });
 
+    it("reads the project document of a pnpm 12 lockfile with a packageManagerDependencies document", () => {
+      // pnpm 12 writes its own packageManagerDependencies as a first YAML
+      // document and the project lockfile as a second one.
+      const content = [
+        "---",
+        "lockfileVersion: '9.0'",
+        "",
+        "importers:",
+        "",
+        "  .:",
+        "    configDependencies: {}",
+        "    packageManagerDependencies:",
+        "      pnpm:",
+        "        specifier: 12.7.0",
+        "        version: 12.7.0",
+        "",
+        "packages:",
+        "",
+        "  pnpm@12.7.0:",
+        "    resolution: {integrity: sha512-fake}",
+        "",
+        "---",
+        "lockfileVersion: '9.0'",
+        "",
+        "catalogs:",
+        "  default:",
+        "    vite-plus:",
+        "      specifier: ^1.9.0",
+        "      version: 1.9.0",
+        "",
+        "importers:",
+        "",
+        "  .:",
+        "    devDependencies:",
+        "      vite-plus:",
+        "        specifier: 'catalog:'",
+        "        version: 1.9.0(@vitest/ui@5.1.2)",
+        "",
+        "packages:",
+        "",
+        "  vite-plus@1.9.0:",
+        "    resolution: {integrity: sha512-fake}",
+        "",
+      ].join("\n");
+      expect(
+        parseVitePlusVersionFromLockfile(lock("pnpm-lock.yaml", LockFileType.Pnpm, content)),
+      ).toBe("1.9.0");
+    });
+
     it("ignores a scoped look-alike in the packages scan fallback", () => {
       const content = [
         "packages:",
@@ -358,6 +407,34 @@ describe("tryResolveVitePlusVersionFromLockfile", () => {
     );
 
     expect(tryResolveVitePlusVersionFromLockfile("/repo")).toBe("0.2.0");
+  });
+
+  it("resolves the version from a pnpm 12 multi-document lockfile", () => {
+    readDirectory.mockReturnValue(["package.json", "pnpm-lock.yaml"]);
+    vi.mocked(readFileSync).mockReturnValue(
+      [
+        "---",
+        "lockfileVersion: '9.0'",
+        "importers:",
+        "  .:",
+        "    packageManagerDependencies:",
+        "      pnpm:",
+        "        specifier: 12.7.0",
+        "        version: 12.7.0",
+        "---",
+        "lockfileVersion: '9.0'",
+        "importers:",
+        "  .:",
+        "    devDependencies:",
+        "      vite-plus:",
+        "        specifier: ^1.9.0",
+        "        version: 1.9.0",
+        "",
+      ].join("\n"),
+    );
+
+    expect(tryResolveVitePlusVersionFromLockfile("/repo")).toBe("1.9.0");
+    expect(info).toHaveBeenCalledWith("Resolved Vite+ version '1.9.0' from pnpm-lock.yaml");
   });
 
   it("returns undefined when no lockfile is present", () => {

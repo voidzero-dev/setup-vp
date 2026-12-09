@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
-import { parse as parseYaml } from "yaml";
+import { parseAllDocuments } from "yaml";
 import { hasField, isObject, stringField } from "./object.js";
 import { detectLockFile } from "./cache.js";
 import { DISPLAY_NAME, PACKAGE_NAME, LockFileType } from "./types.js";
@@ -213,12 +213,7 @@ function npmPackageDeclaresVitePlus(node: unknown): boolean {
 // version, possibly with a `(peer)` suffix); fall back to scanning the
 // `packages` keys for lockfiles without a matching importer.
 function fromPnpmLock(content: string, subPath: string): string | undefined {
-  let doc: unknown;
-  try {
-    doc = parseYaml(content);
-  } catch {
-    return undefined;
-  }
+  const { value: doc, text } = lastYamlDocument(content);
   if (!isObject(doc)) {
     return undefined;
   }
@@ -241,8 +236,30 @@ function fromPnpmLock(content: string, subPath: string): string | undefined {
   if (rootVersion) {
     return rootVersion;
   }
-  const match = content.match(PNPM_PACKAGE_VERSION_RE);
+  // Scan only the selected document, not pnpm's own packages in an earlier one.
+  const match = text.match(PNPM_PACKAGE_VERSION_RE);
   return match?.[1];
+}
+
+interface YamlDocumentSource {
+  value: unknown;
+  text: string;
+}
+
+// pnpm 12 writes its own packageManagerDependencies as a first YAML document
+// and the project lockfile last; older lockfiles have a single document. Returns
+// the last document's value and source text, or an undefined value when the
+// input is empty or that document does not parse.
+function lastYamlDocument(content: string): YamlDocumentSource {
+  const doc = parseAllDocuments(content).at(-1);
+  if (!doc || doc.errors.length > 0) {
+    return { value: undefined, text: "" };
+  }
+  try {
+    return { value: doc.toJS(), text: content.slice(doc.range[0], doc.range[2]) };
+  } catch {
+    return { value: undefined, text: "" };
+  }
 }
 
 function pnpmImporterVersion(importer: unknown): string | undefined {
