@@ -213,18 +213,7 @@ function npmPackageDeclaresVitePlus(node: unknown): boolean {
 // version, possibly with a `(peer)` suffix); fall back to scanning the
 // `packages` keys for lockfiles without a matching importer.
 function fromPnpmLock(content: string, subPath: string): string | undefined {
-  // pnpm 12 writes its own packageManagerDependencies as a first YAML document
-  // and the project lockfile last; older lockfiles have a single document.
-  const yamlDoc = parseAllDocuments(content).at(-1);
-  if (!yamlDoc || yamlDoc.errors.length > 0) {
-    return undefined;
-  }
-  let doc: unknown;
-  try {
-    doc = yamlDoc.toJS();
-  } catch {
-    return undefined;
-  }
+  const { value: doc, text } = lastYamlDocument(content);
   if (!isObject(doc)) {
     return undefined;
   }
@@ -248,8 +237,29 @@ function fromPnpmLock(content: string, subPath: string): string | undefined {
     return rootVersion;
   }
   // Scan only the selected document, not pnpm's own packages in an earlier one.
-  const match = content.slice(yamlDoc.range[0], yamlDoc.range[2]).match(PNPM_PACKAGE_VERSION_RE);
+  const match = text.match(PNPM_PACKAGE_VERSION_RE);
   return match?.[1];
+}
+
+interface YamlDocumentSource {
+  value: unknown;
+  text: string;
+}
+
+// pnpm 12 writes its own packageManagerDependencies as a first YAML document
+// and the project lockfile last; older lockfiles have a single document. Returns
+// the last document's value and source text, or an undefined value when the
+// input is empty or that document does not parse.
+function lastYamlDocument(content: string): YamlDocumentSource {
+  const doc = parseAllDocuments(content).at(-1);
+  if (!doc || doc.errors.length > 0) {
+    return { value: undefined, text: "" };
+  }
+  try {
+    return { value: doc.toJS(), text: content.slice(doc.range[0], doc.range[2]) };
+  } catch {
+    return { value: undefined, text: "" };
+  }
 }
 
 function pnpmImporterVersion(importer: unknown): string | undefined {
