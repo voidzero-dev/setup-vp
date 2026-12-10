@@ -76,6 +76,37 @@ run: setup-vp finalize       restore snapshot, sfw, vp install, save snapshot, o
 save_cache                   (when cache and cache-save) save .setup-vp-cache/
 ```
 
+```mermaid
+%%{init: {"theme": "neutral"}}%%
+flowchart LR
+  subgraph job["CircleCI job: setup-vp/setup command"]
+    prepare["run: prepare<br/>Install Vite+, select Node.js,<br/>configure auth, write cache key files"]
+    restore["restore_cache<br/>when: cache"]
+    finalize["run: finalize<br/>Restore snapshot, vp install,<br/>save snapshot, export outputs"]
+    save["save_cache<br/>when: cache and cache-save"]
+    later["Later steps<br/>vp is on PATH"]
+    prepare --> restore --> finalize --> save --> later
+  end
+
+  files["Fetched at setup-ref<br/>circleci/bootstrap.sh<br/>dist/circleci/index.mjs"]
+  bashenv["$BASH_ENV"]
+  keys[".setup-vp/cache-scope<br/>.setup-vp/cache-key"]
+  dir[".setup-vp-cache/"]
+
+  files -.-> prepare
+  prepare -. writes .-> bashenv
+  prepare -. writes .-> keys
+  keys -. checksum .-> restore
+  keys -. checksum .-> save
+  finalize -. writes .-> dir
+  bashenv -. sourced by .-> later
+
+  classDef native stroke-dasharray: 5 4
+  class restore,save native
+```
+
+Dashed boxes are native CircleCI steps that the orb adds. Dashed arrows show the files and the job state that pass data between steps.
+
 `when` and `unless` conditions use parameter values at compile time only ([reusing config](https://circleci.com/docs/reference/reusing-config/)). The `cache` and `cache-save` booleans control the cache steps. Runtime state (for example, "no lockfile") cannot remove a cache step; see [Cache Design](#cache-design).
 
 ### Parameter Handling
