@@ -151,15 +151,7 @@ v1 caches dependencies only. The toolchain cache (`~/.vite-plus`, managed Node.j
 - `src/circleci/template.test.ts`: the orb parameters match the GitLab inputs, no string parameter appears in `command:`, and the `setup-ref` default matches `package.json`.
 - `circleci orb validate circleci/setup-vp.yml` and `circleci config process` on an example config in CI ([URL orbs](https://circleci.com/docs/orbs/author/create-test-and-use-url-orbs/)).
 - `src/portable-bundles.test.ts`: add `dist/circleci/index.mjs`, and add the entry to `vite.config.ts`.
-- E2E on real CircleCI: the probe project [`naokihaba/cci-probe`](https://github.com/naokihaba/cci-probe) in the CircleCI org `gh/naokihaba`. To test a setup-vp PR, add an allow-list entry for `https://raw.githubusercontent.com/voidzero-dev/setup-vp/` (or the fork prefix), and pin both refs to the PR head commit SHA. The orb URL selects the orb YAML, and `setup-ref` selects `circleci/bootstrap.sh` and `dist/circleci/index.mjs`. Without `setup-ref: <PR head SHA>`, the run uses the release-tag default and tests released runtime code, or fails before the first release that has CircleCI support. This matches the GitLab E2E, which passes the reviewed SHA as `setup_ref`. URL orb fetches are cached for 5 minutes, so a branch ref can serve old content. See [Verification](#verification).
-
-  ```yaml
-  orbs:
-    setup-vp: https://raw.githubusercontent.com/voidzero-dev/setup-vp/<PR head SHA>/circleci/setup-vp.yml
-  # ...
-      - setup-vp/setup:
-          setup-ref: <PR head SHA>
-  ```
+- E2E on real CircleCI. A PR run must pin two refs to the PR head commit SHA. The orb URL selects the orb YAML, and `setup-ref` selects `circleci/bootstrap.sh` and `dist/circleci/index.mjs`. Without `setup-ref`, the run uses the release-tag default and tests released runtime code, or fails before the first release that has CircleCI support. The GitLab E2E passes the reviewed SHA as `setup_ref` for the same reason. A branch ref is not sufficient, because CircleCI caches a fetched URL orb for 5 minutes. The implementation PR adds the run procedure and an example config to a CircleCI E2E section in [CONTRIBUTING.md](../CONTRIBUTING.md), as AGENTS.md requires for E2E procedures. The probe results in [Verification](#verification) come from a probe project in a personal CircleCI org; the E2E project location is an open question.
 
 ## Verification
 
