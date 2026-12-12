@@ -2,10 +2,18 @@ import { writeFileSync } from "node:fs";
 
 const ENV_NAME_RE = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
 
+/**
+ * Quote a value for POSIX shells. GitLab and CircleCI run the env file as shell code,
+ * so `$(...)` and backticks in a version or a path must stay literal text.
+ */
 export function shellQuote(value: string): string {
   return `'${String(value).replaceAll("'", String.raw`'\''`)}'`;
 }
 
+/**
+ * Append one variable to the env file that later steps load (`$BASH_ENV` on CircleCI).
+ * Use this function for each write to that file: it rejects unsafe names and quotes each value.
+ */
 export function exportShellEnv(
   name: string,
   value: string | undefined,
