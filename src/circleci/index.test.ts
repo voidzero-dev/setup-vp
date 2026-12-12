@@ -102,10 +102,11 @@ describe("CircleCI prepare", () => {
 
       // Bash sources $BASH_ENV again in each nested script. Source it two times with a
       // directory that the caller added after the step started.
+      // --norc: Bash reads ~/.bashrc when stdin is a socket, as with spawnSync on macOS.
       const script = `. "$1"; . "$1"; printf '%s' "$PATH"`;
-      const result = spawnSync("bash", ["-c", script, "bash", bashEnv], {
+      const result = spawnSync("bash", ["--norc", "-c", script, "bash", bashEnv], {
         encoding: "utf8",
-        env: { PATH: `/caller/bin:${env.PATH}` },
+        env: { HOME: root, PATH: `/caller/bin:${env.PATH}` },
       });
       expect(result.status, result.stderr).toBe(0);
       expect(result.stdout).toBe(`${bin}:/caller/bin:${env.PATH}:${fallback}`);
@@ -214,11 +215,8 @@ describe("CircleCI finalize", () => {
       // Bash sources $BASH_ENV again in a nested script that a command starts with a real token.
       const result = spawnSync(
         "bash",
-        ["-c", `. "$1"; printf '%s' "$NODE_AUTH_TOKEN"`, "bash", bashEnv],
-        {
-          encoding: "utf8",
-          env: { PATH: env.PATH, NODE_AUTH_TOKEN: "real-token" },
-        },
+        ["--norc", "-c", `. "$1"; printf '%s' "$NODE_AUTH_TOKEN"`, "bash", bashEnv],
+        { encoding: "utf8", env: { HOME: root, PATH: env.PATH, NODE_AUTH_TOKEN: "real-token" } },
       );
       expect(result.status, result.stderr).toBe(0);
       expect(result.stdout).toBe("real-token");
