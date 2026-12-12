@@ -23,7 +23,7 @@ setup-vp installs [Vite+](https://viteplus.dev) (`vp`) through GitHub Actions, G
 
 - Add regression tests beside the affected source files (`src/**/*.test.ts`). For shared behavior changes, check all integrations, including template and bootstrap tests when interfaces change.
 - Build before running tests that inspect or execute `dist/`, including `src/bundle.test.ts`, `src/portable-bundles.test.ts`, and `test/cache-snapshot.test.mjs`.
-- Use [.github/workflows/test.yml](.github/workflows/test.yml) for native Windows command/cache regressions and Azure runtime smoke tests. A skipped Windows-only test does not verify Windows behavior; Azure smoke tests on GitHub runners do not verify native Azure Pipelines orchestration.
+- Use [.github/workflows/test.yml](.github/workflows/test.yml) for native Windows command/cache regressions and Azure and CircleCI runtime smoke tests. A skipped Windows-only test does not verify Windows behavior; Azure and CircleCI smoke tests on GitHub runners do not verify native Azure Pipelines or CircleCI orchestration.
 - Follow the [GitLab E2E procedures](CONTRIBUTING.md#gitlab-end-to-end-tests) for the external suite, and the [CircleCI E2E procedure](CONTRIBUTING.md#circleci-end-to-end-tests) for orb changes.
 
 ## Commits

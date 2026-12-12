@@ -1326,6 +1326,35 @@ jobs:
           [scriptblock]::Create((Get-Content -Raw azure/bootstrap.ps1)) > $null
           [scriptblock]::Create((Get-Content -Raw gitlab/bootstrap.ps1)) > $null
 
+  test-circleci-runtime:
+    name: CircleCI runtime smoke test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: taiki-e/checkout-action@7d1e50e93dc4fb3bba58f85018fadf77898aee8b # v1.4.2
+
+      - name: Setup Vite+
+        uses: $/.
+        with:
+          run-install: true
+          cache: false
+
+      - name: Build portable bundles
+        run: vp run build
+
+      - name: Verify bootstrap syntax
+        run: |
+          bash -n circleci/bootstrap.sh
+          bash -n test/circleci-runtime-smoke.sh
+
+      # GitHub runners do not verify CircleCI orchestration. This job runs the bundle
+      # from a temporary directory in separate Bash steps, with CircleCI's boolean values.
+      - name: Run prepare and finalize with a cache round trip
+        run: bash test/circleci-runtime-smoke.sh
+
   test-unit:
     name: Unit tests (${{ matrix.os }})
     strategy:
