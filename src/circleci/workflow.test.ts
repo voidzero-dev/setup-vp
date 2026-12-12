@@ -56,16 +56,16 @@ function runStep(
   for (const file of [output, calls, join(dir, "summary")]) {
     writeFileSync(file, "");
   }
-  for (const [name, script] of Object.entries(mocks)) {
-    writeFileSync(join(dir, name), `#!/usr/bin/env bash\nset -euo pipefail\n${script}`, {
-      mode: 0o755,
-    });
-  }
-  const result = spawnSync("bash", ["-c", step.run], {
+  // Define each mock as a shell function, not as a file on PATH. On Windows, Git Bash puts
+  // /mingw64/bin before PATH, so its curl would run instead of a mock file and reach the network.
+  // A function in a subshell keeps `exit` in the mock out of the step script.
+  const functions = Object.entries(mocks)
+    .map(([name, script]) => `${name}() (\nset -euo pipefail\n${script})\n`)
+    .join("");
+  const result = spawnSync("bash", ["-c", `${functions}${step.run}`], {
     encoding: "utf8",
     env: {
       ...process.env,
-      PATH: `${dir}:${process.env.PATH}`,
       GITHUB_OUTPUT: output,
       GITHUB_STEP_SUMMARY: join(dir, "summary"),
       MOCK_CALLS: calls,
