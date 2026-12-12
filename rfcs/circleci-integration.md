@@ -88,13 +88,13 @@ The inline script and `bootstrap.sh` validate `setup-ref` with the same pattern 
 
 ### Environment Export
 
-The runtime writes `export NAME='value'` lines through the existing `exportShellEnv` quoting (`src/gitlab/shell.ts`) to a private temporary file. The bootstrap appends that file to `$BASH_ENV`. CircleCI sources `$BASH_ENV` with Bash at the start of each later step ([env vars](https://circleci.com/docs/guides/security/env-vars/)).
+The runtime appends `export NAME='value'` lines to `$BASH_ENV` through the shared `exportShellEnv` quoting (`src/ci/shell-env.ts`). No other code writes to `$BASH_ENV`. CircleCI sources `$BASH_ENV` with Bash at the start of each later step ([env vars](https://circleci.com/docs/guides/security/env-vars/)).
 
-`$BASH_ENV` is executable shell. It is the CircleCI equivalent of the Azure `##vso[` sink that [#214](https://github.com/voidzero-dev/setup-vp/pull/214) hardens. Values such as versions come from project files. Each value must go through `shellQuote`; raw appends are not permitted. Move `exportShellEnv` to `src/ci/` so that GitLab and CircleCI share one tested implementation.
+`$BASH_ENV` is executable shell. It is the CircleCI equivalent of the Azure `##vso[` sink that [#214](https://github.com/voidzero-dev/setup-vp/pull/214) hardens. Values such as versions come from project files. Each value must go through `shellQuote`; raw appends are not permitted. `exportShellEnv` is in `src/ci/` so that GitLab and CircleCI share one tested implementation.
 
 CircleCI logs have no logging-command syntax, so the plain-diagnostic escaping in #214 is not necessary for CircleCI.
 
-Secrets: CircleCI masks context and project variables in output, except values under 4 characters and `set -x` output ([env vars](https://circleci.com/docs/guides/security/env-vars/)). A token from a context is already in each step environment. The runtime must not copy a real `NODE_AUTH_TOKEN` to `$BASH_ENV`; it exports only the placeholder when no token is set. The orb reads the token name through an `env_var_name` parameter, as the orb best practices recommend ([best practices](https://circleci.com/docs/orbs/author/orbs-best-practices/)).
+Secrets: CircleCI masks context and project variables in output, except values under 4 characters and `set -x` output ([env vars](https://circleci.com/docs/guides/security/env-vars/)). A token from a context is already in each step environment. The runtime must not copy a real `NODE_AUTH_TOKEN` to `$BASH_ENV`; it exports only the placeholder when no token is set. The token name is fixed to `NODE_AUTH_TOKEN`, as in GitLab and Azure. A token with a different name needs a mapping in the job `environment`.
 
 ### Executor Requirements
 
@@ -104,24 +104,23 @@ Secrets: CircleCI masks context and project variables in output, except values u
 
 ## Public API
 
-| Parameter               | Type         | Default           | GitLab equivalent       |
-| ----------------------- | ------------ | ----------------- | ----------------------- |
-| `version`               | string       | `""`              | `version`               |
-| `version-file`          | string       | `""`              | `version-file`          |
-| `node-version`          | string       | `""`              | `node-version`          |
-| `node-version-file`     | string       | `""`              | `node-version-file`     |
-| `working-directory`     | string       | `.`               | `working-directory`     |
-| `run-install`           | string       | `"true"`          | `run-install`           |
-| `sfw`                   | boolean      | `false`           | `sfw`                   |
-| `package-manager`       | string       | `""`              | `package-manager`       |
-| `node-manager`          | string       | `""`              | `node-manager`          |
-| `registry-url`          | string       | `""`              | `registry-url`          |
-| `scope`                 | string       | `""`              | `scope`                 |
-| `auth-token-env-var`    | env_var_name | `NODE_AUTH_TOKEN` | (fixed name)            |
-| `cache`                 | boolean      | `false`           | `.setup-vp-cached`      |
-| `cache-save`            | boolean      | `true`            | `cache-policy`          |
-| `cache-dependency-path` | string       | `""`              | `cache-dependency-path` |
-| `setup-ref`             | string       | release tag       | `setup-ref`             |
+| Parameter               | Type    | Default     | GitLab equivalent       |
+| ----------------------- | ------- | ----------- | ----------------------- |
+| `version`               | string  | `""`        | `version`               |
+| `version-file`          | string  | `""`        | `version-file`          |
+| `node-version`          | string  | `""`        | `node-version`          |
+| `node-version-file`     | string  | `""`        | `node-version-file`     |
+| `working-directory`     | string  | `.`         | `working-directory`     |
+| `run-install`           | string  | `"true"`    | `run-install`           |
+| `sfw`                   | boolean | `false`     | `sfw`                   |
+| `package-manager`       | string  | `""`        | `package-manager`       |
+| `node-manager`          | string  | `""`        | `node-manager`          |
+| `registry-url`          | string  | `""`        | `registry-url`          |
+| `scope`                 | string  | `""`        | `scope`                 |
+| `cache`                 | boolean | `false`     | `.setup-vp-cached`      |
+| `cache-save`            | boolean | `true`      | `cache-policy`          |
+| `cache-dependency-path` | string  | `""`        | `cache-dependency-path` |
+| `setup-ref`             | string  | release tag | `setup-ref`             |
 
 `run-install` and `package-manager` are strings that contain YAML, as in GitLab, because orb parameters have no object type ([reusing config](https://circleci.com/docs/reference/reusing-config/)).
 
