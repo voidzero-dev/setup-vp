@@ -17,7 +17,7 @@ import { getCommandOutput, run } from "../ci/process.js";
 import { resolveProjectDirectory } from "../ci/project.js";
 import { resolutionContext } from "../ci/resolution.js";
 import { parseRunInstall, runInstall } from "../ci/run-install.js";
-import { exportShellEnv } from "../ci/shell-env.js";
+import { exportShellEnv, extendShellPath } from "../ci/shell-env.js";
 import type { ExportVariable } from "../ci/types.js";
 import { parseInstalledVpVersion } from "../ci/version.js";
 import { createVersionResolver } from "../ci/version-file.js";
@@ -67,6 +67,8 @@ function isEnabled(value: string | undefined): boolean {
  * Each CircleCI step starts with a new environment, but Bash steps first run the file
  * in $BASH_ENV. So each variable becomes an `export NAME='value'` line in that file.
  * Every value passes through the shared shell quoting.
+ * PATH is different: the file gets only the directories that setup-vp added, because Bash
+ * also sources $BASH_ENV in nested scripts, where a full PATH value replaces the caller's PATH.
  * A new env object makes exportShellEnv always write POSIX lines to $BASH_ENV,
  * even when the job sets SETUP_VP_ENV_FORMAT.
  */
@@ -75,7 +77,36 @@ function createExporter(env: NodeJS.ProcessEnv): ExportVariable {
   if (!file) {
     throw new Error("BASH_ENV is not set; setup-vp needs a CircleCI step that runs in Bash.");
   }
-  return (name, value) => exportShellEnv(name, value, { SETUP_VP_ENV_FILE: file });
+  const target = { SETUP_VP_ENV_FILE: file };
+  const basePath = (env.PATH ?? "").split(":").filter(Boolean);
+  return (name, value) => {
+    const added = name === "PATH" && value !== undefined ? addedPathEntries(basePath, value) : null;
+    if (added) {
+      extendShellPath(added, target);
+    } else {
+      exportShellEnv(name, value, target);
+    }
+  };
+}
+
+// Split a new PATH into the directories before and after the entries that the step started with.
+// Return null when the new PATH does not contain the old one, so the caller exports the full value.
+function addedPathEntries(
+  basePath: Array<string>,
+  value: string,
+): { prepend: Array<string>; append: Array<string> } | null {
+  const entries = value.split(":").filter(Boolean);
+  const known = new Set(basePath);
+  const first = entries.findIndex((entry) => known.has(entry));
+  if (first === -1 || !basePath.every((entry) => entries.includes(entry))) {
+    return null;
+  }
+  const last = entries.findLastIndex((entry) => known.has(entry));
+  const isNew = (entry: string): boolean => !known.has(entry);
+  return {
+    prepend: [...new Set(entries.slice(0, last).filter(isNew))],
+    append: [...new Set(entries.slice(last + 1).filter(isNew))],
+  };
 }
 
 function writeCacheKeys(workspace: Workspace, metadata: CacheMetadata): void {

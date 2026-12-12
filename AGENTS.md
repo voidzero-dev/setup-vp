@@ -15,7 +15,7 @@ setup-vp installs [Vite+](https://viteplus.dev) (`vp`) through GitHub Actions, G
 - Keep input parsing, templates, bootstrap scripts, and README examples aligned when changing an interface. GitLab Unix and Windows templates must expose matching inputs.
 - Preserve the standalone build entries in `vite.config.ts`. GitLab, Azure, and CircleCI download one bundle each; they cannot depend on sibling chunks or the repository's `node_modules`.
 - Preserve function and class names in the bundle minification settings. Cache dependencies compare error names with class names.
-- Write to CircleCI's `$BASH_ENV` only through `exportShellEnv` in `src/ci/shell-env.ts`. CircleCI runs that file as shell code in each later step. Do not export real registry tokens to it.
+- Write to CircleCI's `$BASH_ENV` only through `exportShellEnv` and `extendShellPath` in `src/ci/shell-env.ts`. Bash runs that file as shell code in each later step and in each nested script, so add directories to `PATH` instead of exporting a full `PATH` value. Do not export real registry tokens to it.
 - Target native `vp.exe` for Windows execution. Do not add legacy `vp.cmd` compatibility.
 - When changing lock-file detection, keep `src/utils.ts` and `src/ci/cache.ts` consistent: `pnpm-lock.yaml`, `bun.lockb`, `bun.lock`, `package-lock.json`, `npm-shrinkwrap.json`, and `yarn.lock`. `bun.lockb` identifies a Bun cache; version extraction requires the text `bun.lock`.
 

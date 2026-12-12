@@ -34,3 +34,32 @@ export function exportShellEnv(
     flag: "a",
   });
 }
+
+function pathGuard(directory: string, assignment: string): string {
+  return `case ":\${PATH}:" in *:${shellQuote(directory)}:*) ;; *) export PATH=${assignment} ;; esac\n`;
+}
+
+/**
+ * Add directories to PATH in a POSIX env file without replacing the PATH of the reader.
+ * Bash sources $BASH_ENV at the start of each non-interactive script, not only at the start
+ * of a step. A full PATH value there discards the entries that a parent process added.
+ * Each line does nothing when the directory is already in PATH, so nested scripts keep their PATH.
+ */
+export function extendShellPath(
+  directories: { prepend?: Array<string>; append?: Array<string> },
+  env: NodeJS.ProcessEnv = process.env,
+): void {
+  if (!env.SETUP_VP_ENV_FILE) {
+    return;
+  }
+  const lines = [
+    // Reverse the order: each line puts its directory before the earlier ones.
+    ...(directories.prepend ?? [])
+      .toReversed()
+      .map((directory) => pathGuard(directory, `${shellQuote(directory)}:"\${PATH}"`)),
+    ...(directories.append ?? []).map((directory) =>
+      pathGuard(directory, `"\${PATH}":${shellQuote(directory)}`),
+    ),
+  ];
+  writeFileSync(env.SETUP_VP_ENV_FILE, lines.join(""), { encoding: "utf8", flag: "a" });
+}

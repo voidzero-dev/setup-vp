@@ -87,6 +87,32 @@ describe("CircleCI prepare", () => {
     },
   );
 
+  it.skipIf(process.platform === "win32")(
+    "adds only the new PATH directories, so that a nested script keeps its PATH",
+    async () => {
+      const { root, bashEnv, env } = fixture();
+      const bin = `/opt/it's a $(touch ${root}/pwned) bin`;
+      const fallback = "/opt/fallback bin";
+      vi.mocked(installVitePlus).mockImplementationOnce(async (_version, options) => {
+        options?.exportPath?.(`${bin}:${env.PATH}:${fallback}`);
+        return undefined;
+      });
+
+      await runPrepare(env, root);
+
+      // Bash sources $BASH_ENV again in each nested script. Source it two times with a
+      // directory that the caller added after the step started.
+      const script = `. "$1"; . "$1"; printf '%s' "$PATH"`;
+      const result = spawnSync("bash", ["-c", script, "bash", bashEnv], {
+        encoding: "utf8",
+        env: { PATH: `/caller/bin:${env.PATH}` },
+      });
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout).toBe(`${bin}:/caller/bin:${env.PATH}:${fallback}`);
+      expect(existsSync(path.join(root, "pwned"))).toBe(false);
+    },
+  );
+
   it("selects the resolved Node.js version after installation", async () => {
     const { root, env } = fixture({ SETUP_VP_NODE_VERSION: "22.15.0" });
     await runPrepare(env, root);

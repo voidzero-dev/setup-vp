@@ -44,6 +44,8 @@ run_job() {
   step '"$SETUP_VP_BOOTSTRAP_NODE" "$SETUP_VP_RUNTIME_PATH" finalize'
   step "command -v vp >/dev/null && test \"\$SETUP_VP_CACHE_HIT\" = '$expected_hit'"
   step "node -e \"if (require('is-number')(5) !== true) process.exit(1)\""
+  # Bash sources $BASH_ENV in nested scripts too. A script must keep the PATH of its caller.
+  step 'PATH="/caller/bin:$PATH" bash -c '"'"'case ":$PATH:" in *:/caller/bin:*) ;; *) echo "A nested script lost the PATH of its caller." >&2; exit 1 ;; esac'"'"
   echo "OK: job with cache hit $expected_hit"
 }
 
