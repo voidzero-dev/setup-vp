@@ -35,6 +35,29 @@ export function exportShellEnv(
   });
 }
 
+/**
+ * Export a variable in a POSIX env file only when the reader has no value for it.
+ * Bash sources $BASH_ENV in each nested script, so a plain export there replaces a value
+ * that a caller sets for one command, such as a real token in place of a placeholder.
+ */
+export function exportShellEnvDefault(
+  name: string,
+  value: string | undefined,
+  env: NodeJS.ProcessEnv = process.env,
+): void {
+  if (!env.SETUP_VP_ENV_FILE || value === undefined) {
+    return;
+  }
+  if (!ENV_NAME_RE.test(name)) {
+    throw new Error("Invalid environment variable name");
+  }
+  writeFileSync(
+    env.SETUP_VP_ENV_FILE,
+    `if [ -z "\${${name}:-}" ]; then export ${name}=${shellQuote(value)}; fi\n`,
+    { encoding: "utf8", flag: "a" },
+  );
+}
+
 function pathGuard(directory: string, assignment: string): string {
   return `case ":\${PATH}:" in *:${shellQuote(directory)}:*) ;; *) export PATH=${assignment} ;; esac\n`;
 }

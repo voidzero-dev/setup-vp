@@ -204,6 +204,27 @@ describe("CircleCI finalize", () => {
     },
   );
 
+  it.skipIf(process.platform === "win32")(
+    "keeps a token that a later command sets in place of the placeholder",
+    async () => {
+      const { root, bashEnv, env } = fixture({ SETUP_VP_REGISTRY_URL: "https://npm.example.com" });
+      vi.spyOn(console, "log").mockImplementation(() => {});
+      await runFinalize(env, root);
+
+      // Bash sources $BASH_ENV again in a nested script that a command starts with a real token.
+      const result = spawnSync(
+        "bash",
+        ["-c", `. "$1"; printf '%s' "$NODE_AUTH_TOKEN"`, "bash", bashEnv],
+        {
+          encoding: "utf8",
+          env: { PATH: env.PATH, NODE_AUTH_TOKEN: "real-token" },
+        },
+      );
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout).toBe("real-token");
+    },
+  );
+
   it("restores the snapshot, reports the hit, and saves the store", async () => {
     const { root, store, env } = fixture({ SETUP_VP_CACHE: "true" });
     vi.spyOn(console, "log").mockImplementation(() => {});

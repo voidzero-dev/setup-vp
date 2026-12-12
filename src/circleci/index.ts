@@ -17,7 +17,7 @@ import { getCommandOutput, run } from "../ci/process.js";
 import { resolveProjectDirectory } from "../ci/project.js";
 import { resolutionContext } from "../ci/resolution.js";
 import { parseRunInstall, runInstall } from "../ci/run-install.js";
-import { exportShellEnv, extendShellPath } from "../ci/shell-env.js";
+import { exportShellEnv, exportShellEnvDefault, extendShellPath } from "../ci/shell-env.js";
 import type { ExportVariable } from "../ci/types.js";
 import { parseInstalledVpVersion } from "../ci/version.js";
 import { createVersionResolver } from "../ci/version-file.js";
@@ -69,6 +69,7 @@ function isEnabled(value: string | undefined): boolean {
  * Every value passes through the shared shell quoting.
  * PATH is different: the file gets only the directories that setup-vp added, because Bash
  * also sources $BASH_ENV in nested scripts, where a full PATH value replaces the caller's PATH.
+ * NODE_AUTH_TOKEN is a default for the same reason: a token that a command sets must stay.
  * A new env object makes exportShellEnv always write POSIX lines to $BASH_ENV,
  * even when the job sets SETUP_VP_ENV_FORMAT.
  */
@@ -83,6 +84,9 @@ function createExporter(env: NodeJS.ProcessEnv): ExportVariable {
     const added = name === "PATH" && value !== undefined ? addedPathEntries(basePath, value) : null;
     if (added) {
       extendShellPath(added, target);
+    } else if (name === "NODE_AUTH_TOKEN") {
+      // Only the placeholder reaches this function. A token that a later command sets must win.
+      exportShellEnvDefault(name, value, target);
     } else {
       exportShellEnv(name, value, target);
     }
