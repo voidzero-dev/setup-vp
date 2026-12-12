@@ -1,6 +1,6 @@
 # setup-vp
 
-GitHub Action, GitLab CI/CD remote template, and Azure Pipelines step template to set up [Vite+](https://viteplus.dev) (`vp`).
+GitHub Action, GitLab CI/CD remote template, Azure Pipelines step template, and CircleCI URL orb to set up [Vite+](https://viteplus.dev) (`vp`).
 
 ## Features
 
@@ -12,6 +12,7 @@ GitHub Action, GitLab CI/CD remote template, and Azure Pipelines step template t
 - Support for all major package managers (npm, pnpm, yarn, bun)
 - GitLab CI/CD support through a reusable `include:remote` template
 - Azure Pipelines support through a reusable step template and compiled runtime
+- CircleCI support through a URL orb
 
 ## Versioning
 
@@ -811,6 +812,82 @@ Without `registryUrl`, the runtime preserves existing project `.npmrc` auth entr
 - When `sfw` is enabled for an install, a separate native cache reuses its version/platform-specific binary. Both portable runtimes support full YAML install entries and retry the known `sfw` command-lookup failure once.
 - Missing lock files or cache paths degrade to a warning and `SETUP_VP_CACHE_READY=false` instead of failing setup.
 - For Azure Artifacts feeds, compose with Azure's `npmAuthenticate` task and/or pass `registryUrl` plus `NODE_AUTH_TOKEN`.
+
+## CircleCI
+
+setup-vp also provides a CircleCI [URL orb](https://circleci.com/docs/orbs/use/managing-url-orbs-allow-lists/) hosted from this GitHub repository. It supports Linux and macOS executors on CircleCI cloud.
+
+### Basic CircleCI Usage
+
+An organization admin must first allow the orb URL. Open **Organization Settings > Orbs** and add an **Allowed URL Orb prefix**: `https://raw.githubusercontent.com/voidzero-dev/setup-vp/` with **Auth** `None`. A new entry can take a few minutes to apply. Without it, the pipeline fails with `Orb <url> is not permitted by the organization's URL orb allow-list.`
+
+```yaml
+version: 2.1
+
+orbs:
+  setup-vp: https://raw.githubusercontent.com/voidzero-dev/setup-vp/v1.22.1/circleci/setup-vp.yml
+
+jobs:
+  test:
+    docker:
+      - image: cimg/node:24.11
+    steps:
+      - checkout
+      - setup-vp/setup:
+          setup-ref: v1.22.1
+          node-version: "24"
+          cache: true
+      - run: vp run test
+
+workflows:
+  test:
+    jobs: [test]
+```
+
+Pin the orb URL and `setup-ref` to the same exact tag or commit SHA. The orb cannot read its own URL, so `setup-ref` selects the bootstrap script and the runtime bundle separately. CircleCI caches a URL orb for 5 minutes; a branch name in the URL can give a stale orb.
+
+The executor needs Bash, Node.js, and `curl` or `wget`. `cimg/node` and the macOS Xcode images meet this. `cimg/base` has no Node.js, and Alpine images need `bash` installed. Run `checkout` before `setup-vp/setup`.
+
+### CircleCI Parameters
+
+| Parameter               | Default               | Description                                                                                                     |
+| ----------------------- | --------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `version`               | Auto-detected         | Explicit Vite+ version/dist-tag; empty uses the same resolution rules as GitHub and GitLab.                     |
+| `version-file`          |                       | Vite+ version file relative to `working-directory`.                                                             |
+| `node-version`          |                       | Select Node.js with `vp env use`; takes precedence over `node-version-file`.                                    |
+| `node-version-file`     |                       | Node.js version file relative to `working-directory`.                                                           |
+| `working-directory`     | `.`                   | Project directory for lock detection and default `vp install`.                                                  |
+| `run-install`           | `"true"`              | Run `vp install`; a string with `"true"`, `"false"`, or a YAML object/list with `cwd` and `args`.               |
+| `sfw`                   | `false`               | Wrap `vp install` with Socket Firewall Free.                                                                    |
+| `package-manager`       | Unset (enabled on CI) | `"true"`, `"false"`, or a YAML mapping of npm, pnpm, yarn, and bun to booleans (Vite+ 0.3.1+).                  |
+| `node-manager`          |                       | `"false"` keeps the executor image's Node.js; `"true"` or empty leaves the installer default unchanged.         |
+| `registry-url`          |                       | Optional registry URL for a temporary `.npmrc`. The token comes from `NODE_AUTH_TOKEN`.                         |
+| `scope`                 |                       | Optional npm registry scope.                                                                                    |
+| `cache`                 | `false`               | Cache package-manager data with `restore_cache` and `save_cache`.                                               |
+| `cache-save`            | `true`                | Save the cache after `vp install`; `false` restores without saving.                                             |
+| `cache-dependency-path` |                       | Explicit lock file relative to `working-directory`; otherwise auto-detect.                                      |
+| `setup-ref`             | `v1.22.1`             | Ref used to download `circleci/bootstrap.sh` and `dist/circleci/index.mjs`. Always set it to the orb URL's ref. |
+
+Parameter values cannot contain `<<`. The CircleCI compiler expands `<< ... >>` inside values and rejects an unclosed `<<`.
+
+### CircleCI Job Variables
+
+Later steps in the same job can use `vp` and these variables:
+
+| Variable                           | Purpose                                                                           |
+| ---------------------------------- | --------------------------------------------------------------------------------- |
+| `SETUP_VP_INSTALLED_VERSION`       | Installed global Vite+ version (`unknown` when parsing fails).                    |
+| `SETUP_VP_CACHE_HIT`               | `true` when the restored cache matches the lock file, otherwise `false`.          |
+| `SETUP_VP_INSTALLED_NODE_VERSION`  | Node.js version resolved by `vp env current` (Vite+ 0.3.1+, otherwise `unknown`). |
+| `SETUP_VP_PACKAGE_MANAGER_NAME`    | Package manager resolved by `vp env current` (Vite+ 0.3.1+, otherwise `unknown`). |
+| `SETUP_VP_PACKAGE_MANAGER_VERSION` | Version of that package manager (Vite+ 0.3.1+, otherwise `unknown`).              |
+
+### CircleCI Notes
+
+- The orb writes to `$BASH_ENV`, so later steps must run in Bash to see `vp` and the variables. The setup steps create `.setup-vp/` and `.setup-vp-cache/` in the job working directory; add them to `.gitignore` if a later step checks for a clean tree.
+- The cache key contains the OS, the architecture, the lock-file type, and the lock-file hash. A changed lock file restores the newest cache for the same OS, architecture, and lock-file type, then saves a new one. Without a lock file, setup continues with a warning and no dependency cache.
+- For a private registry, set `registry-url` and provide `NODE_AUTH_TOKEN` through a [context](https://circleci.com/docs/guides/security/contexts/) or a project environment variable. The orb does not copy the token to `$BASH_ENV`. Without `registry-url`, existing project `.npmrc` auth entries are preserved.
+- Windows executors, CircleCI server, and the toolchain cache are not supported.
 
 ## Example Workflow
 
