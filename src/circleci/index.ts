@@ -56,18 +56,17 @@ function resolveWorkspace(env: NodeJS.ProcessEnv, root: string): Workspace {
   };
 }
 
+// CircleCI renders a boolean parameter in a step environment as "1" for true.
 function isEnabled(value: string | undefined): boolean {
-  return value?.toLowerCase() === "true";
+  const normalized = value?.toLowerCase();
+  return normalized === "true" || normalized === "1";
 }
 
-/**
- * CircleCI sources $BASH_ENV as shell code at the start of each later step.
- * Every value must pass through the shared shell quoting.
- */
 /**
  * Return the function that passes environment variables to later steps.
  * Each CircleCI step starts with a new environment, but Bash steps first run the file
  * in $BASH_ENV. So each variable becomes an `export NAME='value'` line in that file.
+ * Every value passes through the shared shell quoting.
  * A new env object makes exportShellEnv always write POSIX lines to $BASH_ENV,
  * even when the job sets SETUP_VP_ENV_FORMAT.
  */
@@ -205,7 +204,7 @@ export async function runFinalize(
   );
 
   const cacheEnabled = isEnabled(env.SETUP_VP_CACHE);
-  const cacheSaveEnabled = env.SETUP_VP_CACHE_SAVE?.toLowerCase() !== "false";
+  const cacheSaveEnabled = isEnabled(env.SETUP_VP_CACHE_SAVE ?? "true");
   if (cacheEnabled) {
     env.SETUP_VP_SFW_CACHE_DIR = path.join(workspace.cacheRoot, "sfw");
   } else {
@@ -217,6 +216,7 @@ export async function runFinalize(
   const installCommand = await setupSfw(runInstallEntries, {
     env,
     vitePlusVersion: env.SETUP_VP_RESOLVED_VERSION || env.SETUP_VP_VERSION || "",
+    sfwEnabled: isEnabled(env.SETUP_VP_SFW),
     exportVariable,
   });
   await runInstall(runInstallEntries, projectDir, installCommand);

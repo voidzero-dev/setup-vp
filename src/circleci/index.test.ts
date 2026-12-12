@@ -100,8 +100,9 @@ describe("CircleCI prepare", () => {
     expect(existsSync(path.join(root, ".setup-vp-cache"))).toBe(false);
   });
 
-  it("writes cache keys from the platform, the lock type, and the lock file", async () => {
-    const { root, env } = fixture({ SETUP_VP_CACHE: "true" });
+  // CircleCI renders `cache: true` as "1" in the step environment.
+  it.each(["true", "1"])("writes cache keys when the cache value is %j", async (cache) => {
+    const { root, env } = fixture({ SETUP_VP_CACHE: cache });
     writeFileSync(path.join(root, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n");
 
     await runPrepare(env, root);
@@ -197,8 +198,8 @@ describe("CircleCI finalize", () => {
     expect(env.SETUP_VP_SFW_CACHE_DIR).toBe(path.join(root, ".setup-vp-cache/sfw"));
   });
 
-  it("does not save the snapshot when cache-save is false", async () => {
-    const { root, store, env } = fixture({ SETUP_VP_CACHE: "true", SETUP_VP_CACHE_SAVE: "false" });
+  it.each(["false", "0", ""])("does not save the snapshot when cache-save is %j", async (save) => {
+    const { root, store, env } = fixture({ SETUP_VP_CACHE: "1", SETUP_VP_CACHE_SAVE: save });
     vi.spyOn(console, "log").mockImplementation(() => {});
     writeFileSync(path.join(root, "package-lock.json"), "{}");
     await runPrepare(env, root);
