@@ -5,9 +5,8 @@ import { createVersionResolver } from "../ci/version-file.js";
 import { createNodeVersionResolver } from "../ci/node-version-file.js";
 import { resolutionContext } from "../ci/resolution.js";
 import { installVitePlus } from "../ci/install-viteplus.js";
-import { prepareCacheMetadata } from "../ci/cache.js";
+import { isCacheMetadata, prepareCacheMetadata } from "../ci/cache.js";
 import type { CacheMetadata } from "../ci/cache.js";
-import { hasField } from "../ci/object.js";
 import { restoreCacheSnapshot } from "../ci/cache-snapshot.js";
 import { parseInstalledVpVersion } from "../ci/version.js";
 import { ENV_CURRENT_ARGS, readEnvCurrent } from "../ci/env-current.js";
@@ -22,16 +21,6 @@ import { exportShellEnv, run } from "./shell.js";
 import { resolveProjectDir } from "./utils.js";
 
 export { applyEnvironmentModes };
-
-function isCacheMetadata(value: unknown): value is CacheMetadata {
-  return (
-    hasField(value, "ready") &&
-    typeof value.ready === "boolean" &&
-    ["cachePath", "lockFile", "lockType"].every(
-      (key) => !hasField(value, key) || typeof value[key] === "string",
-    )
-  );
-}
 
 function readCacheState(file: string): CacheMetadata {
   const metadata: unknown = JSON.parse(readFileSync(file, "utf8"));
