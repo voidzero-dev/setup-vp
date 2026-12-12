@@ -58,5 +58,6 @@ jobs:
             dist/index.mjs
             dist/gitlab/index.mjs
             dist/azure/index.mjs
+            dist/circleci/index.mjs
           if-no-files-found: error
           retention-days: 1
