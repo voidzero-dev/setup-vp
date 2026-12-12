@@ -11,15 +11,17 @@ import { hasField } from "../ci/object.js";
 import { restoreCacheSnapshot } from "../ci/cache-snapshot.js";
 import { parseInstalledVpVersion } from "../ci/version.js";
 import { ENV_CURRENT_ARGS, readEnvCurrent } from "../ci/env-current.js";
-import { packageManagerArgs, parsePackageManager } from "../ci/package-manager.js";
+import { parsePackageManager } from "../ci/package-manager.js";
 import { getCommandOutput } from "../ci/process.js";
-import { nodeManagerOffArgs, parseNodeManager } from "../ci/node-manager.js";
-import type { RuntimeEnv } from "../ci/types.js";
+import { parseNodeManager } from "../ci/node-manager.js";
+import { applyEnvironmentModes } from "../ci/environment-modes.js";
 import { configureAuth } from "./auth.js";
 import { setupSfw } from "./install-sfw.js";
 import { parseRunInstall, runInstall } from "./run-install.js";
 import { exportShellEnv, run } from "./shell.js";
 import { resolveProjectDir } from "./utils.js";
+
+export { applyEnvironmentModes };
 
 function isCacheMetadata(value: unknown): value is CacheMetadata {
   return (
@@ -37,26 +39,6 @@ function readCacheState(file: string): CacheMetadata {
     throw new Error("Invalid GitLab cache state");
   }
   return metadata;
-}
-
-// Switch to the image's Node.js after installation, preserving package-manager management.
-export function applyEnvironmentModes(
-  env: RuntimeEnv = process.env,
-  runFn: typeof run = run,
-): void {
-  const nodeManager = parseNodeManager(env.SETUP_VP_NODE_MANAGER);
-  const packageManager = parsePackageManager(env.SETUP_VP_PACKAGE_MANAGER);
-  const versionOutput =
-    nodeManager === false || packageManager !== undefined
-      ? getCommandOutput("vp", ["--version"]) || ""
-      : "";
-  const packageManagerCommands = packageManagerArgs(packageManager, versionOutput);
-  if (nodeManager === false) {
-    runFn("vp", nodeManagerOffArgs(versionOutput));
-  }
-  for (const args of packageManagerCommands) {
-    runFn("vp", args);
-  }
 }
 
 export async function main(phase = "setup"): Promise<void> {
