@@ -127,35 +127,27 @@ Renovate opens a PR when SocketDev publishes a new `sfw-free` release. The custo
 
 ## CircleCI End-to-End Tests
 
-No workflow starts the CircleCI E2E yet. Run it by hand in a CircleCI project that you control until the [open question in the RFC](rfcs/circleci-integration.md#open-questions) about a shared project has an answer.
+The [CircleCI E2E workflow](.github/workflows/circleci-e2e.yml) starts a pipeline in a CircleCI test project and waits for the result. It accepts the same requests as the GitLab E2E workflow: the `run-e2e` label on a same-repository PR, or a manual dispatch from `main` with a reviewed commit SHA. Review the commit first, as in the [GitLab E2E procedures](#gitlab-end-to-end-tests).
 
-1. In the CircleCI organization, open **Organization Settings > Orbs** and add an **Allowed URL Orb prefix**: `https://raw.githubusercontent.com/voidzero-dev/setup-vp/` with **Auth** `None`. A new entry can take about 2 minutes to apply.
-2. Review the PR's current head commit. GitHub serves the commit of a fork PR under the `voidzero-dev/setup-vp` URL, so the allow-list entry also covers fork PRs.
-3. In the test project, pin the orb URL and `setup-ref` to that commit SHA. The orb URL selects the orb YAML; `setup-ref` selects the bootstrap and the runtime bundle. CircleCI caches a URL orb for 5 minutes, so a branch name can give a stale orb.
+```bash
+gh workflow run circleci-e2e.yml --ref main \
+  -f pull_request="$pr_number" \
+  -f setup_ref="$reviewed_sha"
+```
 
-   ```yaml
-   version: 2.1
+For a standalone run, omit `pull_request`. Set `setup_ref` to an exact commit SHA or release tag, or leave it empty to test the workflow commit. The job summary shows the CircleCI pipeline ID, the tested commit, and the result.
 
-   orbs:
-     setup-vp: https://raw.githubusercontent.com/voidzero-dev/setup-vp/<SHA>/circleci/setup-vp.yml
+The workflow sends `setup_ref` as the `setup-ref` pipeline parameter. In the test project, that parameter selects the orb YAML, the bootstrap script, and the runtime bundle, so one config tests any commit. GitHub serves the commit of a fork PR under the `voidzero-dev/setup-vp` URL, so the same config also tests fork PRs. The pipeline runs on Linux only; the [CircleCI runtime smoke test](.github/workflows/test.yml) runs the bundle on macOS.
 
-   jobs:
-     e2e:
-       docker:
-         - image: cimg/node:24.11
-       steps:
-         - checkout
-         - setup-vp/setup:
-             setup-ref: <SHA>
-             cache: true
-         - run: vp --version && echo "cache hit: $SETUP_VP_CACHE_HIT"
+### Test project setup
 
-   workflows:
-     e2e:
-       jobs: [e2e]
-   ```
+The workflow needs a public CircleCI test project and three settings in this repository.
 
-4. Run the pipeline two times. The first run saves the cache. The second run must restore it and print `cache hit: true`.
+1. In the CircleCI organization, open **Organization Settings > Orbs**. In **Allowed URL Orb prefixes**, add `https://raw.githubusercontent.com/voidzero-dev/setup-vp/` with **Auth** `None`. A new entry can take about 2 minutes to apply.
+2. Create a public repository for the test project and connect it to CircleCI. Copy [`test/circleci-e2e/config.yml`](test/circleci-e2e/config.yml) to its `.circleci/config.yml`. Add a `package.json` that depends on `is-number`, and its `package-lock.json`.
+3. Set the repository variable `CIRCLECI_E2E_PROJECT_ID` to the project ID. **Project Settings** shows it on the overview page.
+4. Set the repository variable `CIRCLECI_E2E_PIPELINE_DEFINITION_ID` to the pipeline definition ID. **Project Settings > Project Setup** shows it. [How to find IDs](https://circleci.com/docs/guides/toolkit/how-to-find-ids/) has the API requests for both IDs.
+5. Set the secret `CIRCLECI_TRIGGER_TOKEN` to a personal API token with the **Write** access level. A personal API token can write to each project that its user can write to, so create it from a user that can access only the test project.
 
 ## Releasing
 
