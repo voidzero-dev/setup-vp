@@ -50,6 +50,14 @@ export default defineConfig({
       clean: false,
       minify: minifyOptions,
     },
+    {
+      entry: { "circleci/index": "./src/circleci/index.ts" },
+      format: ["esm"],
+      outDir: "dist",
+      deps: { alwaysBundle: [/.*/], onlyBundle: false },
+      clean: false,
+      minify: minifyOptions,
+    },
   ],
   lint: {
     extends: [cloudflare],
@@ -85,6 +93,7 @@ export default defineConfig({
         files: [
           "src/index.ts",
           "src/gitlab/index.ts",
+          "src/circleci/index.ts",
           "src/azure/commands.ts",
           "src/ci/{cache-snapshot,entrypoint,install-sfw,install-viteplus,node-manager,resolution,run-install}.ts",
           "test/**/*.mjs",

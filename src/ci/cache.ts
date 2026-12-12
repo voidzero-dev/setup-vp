@@ -1,6 +1,7 @@
 import path from "node:path";
 import { basename, isAbsolute, join } from "node:path";
 import { existsSync, readdirSync } from "node:fs";
+import { hasField } from "./object.js";
 import { getCommandOutput } from "./process.js";
 import type { LockFileInfo, LockFileType, LogFn } from "./types.js";
 import { LockFileType as LockType } from "./types.js";
@@ -72,6 +73,20 @@ export interface CacheMetadata {
   cachePath?: string;
   lockFile?: string;
   lockType?: string;
+}
+
+/**
+ * Check cache state that one phase reads from a file that an earlier phase wrote.
+ * The file can be stale or changed, so check its shape before the runtime uses it.
+ */
+export function isCacheMetadata(value: unknown): value is CacheMetadata {
+  return (
+    hasField(value, "ready") &&
+    typeof value.ready === "boolean" &&
+    ["cachePath", "lockFile", "lockType"].every(
+      (key) => !hasField(value, key) || typeof value[key] === "string",
+    )
+  );
 }
 
 export function prepareCacheMetadata(options: {
