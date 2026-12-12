@@ -1,0 +1,166 @@
+version: 2.1
+
+description: >
+  Install Vite+ (vp), select Node.js, configure registry auth, run `vp install`,
+  and cache dependencies. See https://github.com/voidzero-dev/setup-vp#circleci
+
+commands:
+  setup:
+    description: >
+      Install Vite+ and make `vp` available to the later steps of the job.
+      The executor needs Bash, Node.js, and curl or wget.
+    parameters:
+      version:
+        description: "Version of Vite+ to install; empty resolves from the project."
+        type: string
+        default: ""
+      version-file:
+        description: "Vite+ version file relative to working-directory."
+        type: string
+        default: ""
+      node-version:
+        description: "Node.js version to select with vp env use."
+        type: string
+        default: ""
+      node-version-file:
+        description: "Node.js version file relative to working-directory."
+        type: string
+        default: ""
+      working-directory:
+        description: "Project directory used for relative paths and default `vp install` execution."
+        type: string
+        default: "."
+      run-install:
+        description: 'Run `vp install` after setup. This is a string parameter: use "true"/"false" or a YAML object/list with cwd/args.'
+        type: string
+        default: "true"
+      sfw:
+        description: "Wrap `vp install` with Socket Firewall Free (`sfw`) to block malicious dependency fetches."
+        type: boolean
+        default: false
+      package-manager:
+        description: 'Control Vite+ package-manager management (0.3.1+). Use "true", "false", or a YAML mapping of npm, pnpm, yarn, and bun to booleans. Unspecified managers keep the installer default (enabled on CI). Any explicit configuration requires 0.3.1+.'
+        type: string
+        default: ""
+      node-manager:
+        description: 'Control Vite+''s Node.js version manager. This is a string parameter: empty (default) lets the Vite+ installer decide (enabled on CI); "false" keeps the executor image''s Node.js (makes vp commands prefer the system Node.js after installation); "true" leaves the installer default unchanged.'
+        type: string
+        default: ""
+      registry-url:
+        description: "Optional registry URL to write to a temporary .npmrc. Auth token is read from NODE_AUTH_TOKEN."
+        type: string
+        default: ""
+      scope:
+        description: "Optional scope for authenticating against scoped registries."
+        type: string
+        default: ""
+      cache:
+        description: "Cache package-manager data with native restore_cache and save_cache steps."
+        type: boolean
+        default: false
+      cache-save:
+        description: "Save the dependency cache after `vp install`; false restores without saving."
+        type: boolean
+        default: true
+      cache-dependency-path:
+        description: "Lock file relative to working-directory; otherwise auto-detect."
+        type: string
+        default: ""
+      setup-ref:
+        description: "setup-vp ref used to download the CircleCI bootstrap and compiled runtime. Pin this to the same tag or commit as the orb URL; the default is the latest release when this orb was published."
+        type: string
+        default: "v1.22.1"
+    steps:
+      - run:
+          name: Set up Vite+ (prepare)
+          # Keep parameters out of shell source: pass them as data through the environment.
+          environment:
+            SETUP_VP_VERSION: "<< parameters.version >>"
+            SETUP_VP_VERSION_FILE: "<< parameters.version-file >>"
+            SETUP_VP_NODE_VERSION: "<< parameters.node-version >>"
+            SETUP_VP_NODE_VERSION_FILE: "<< parameters.node-version-file >>"
+            SETUP_VP_WORKING_DIRECTORY: "<< parameters.working-directory >>"
+            SETUP_VP_RUN_INSTALL: "<< parameters.run-install >>"
+            SETUP_VP_SFW: "<< parameters.sfw >>"
+            SETUP_VP_PACKAGE_MANAGER: "<< parameters.package-manager >>"
+            SETUP_VP_NODE_MANAGER: "<< parameters.node-manager >>"
+            SETUP_VP_REGISTRY_URL: "<< parameters.registry-url >>"
+            SETUP_VP_SCOPE: "<< parameters.scope >>"
+            SETUP_VP_CACHE: "<< parameters.cache >>"
+            SETUP_VP_CACHE_SAVE: "<< parameters.cache-save >>"
+            SETUP_VP_CACHE_DEPENDENCY_PATH: "<< parameters.cache-dependency-path >>"
+            SETUP_VP_SETUP_REF: "<< parameters.setup-ref >>"
+          command: |
+            set -eu
+
+            setup_vp_download() {
+              if command -v curl >/dev/null 2>&1; then
+                curl -fsSL --connect-timeout 5 --max-time 60 "$1" -o "$2"
+              elif command -v wget >/dev/null 2>&1; then
+                wget -q -T 60 -t 2 -O "$2" "$1"
+              else
+                echo "setup-vp: curl or wget is required to download the CircleCI bootstrap." >&2
+                return 127
+              fi
+            }
+
+            # Keep this check POSIX-compatible: the step may use sh before Bash starts.
+            case "$SETUP_VP_SETUP_REF" in
+              *[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_./-]*|[./]*|*[./]|*..*|*./*|*/.*|*//*|"")
+                echo 'setup-vp: invalid setup-ref; use a tag, branch or commit SHA with safe ref characters.' >&2
+                exit 1
+                ;;
+            esac
+
+            setup_vp_bootstrap_tmp="$(mktemp "${TMPDIR:-/tmp}/setup-vp-circleci-bootstrap.XXXXXX")"
+            trap 'rm -f "$setup_vp_bootstrap_tmp"' EXIT
+            setup_vp_download \
+              "https://raw.githubusercontent.com/voidzero-dev/setup-vp/${SETUP_VP_SETUP_REF}/circleci/bootstrap.sh" \
+              "$setup_vp_bootstrap_tmp"
+            bash "$setup_vp_bootstrap_tmp"
+      - when:
+          condition: << parameters.cache >>
+          steps:
+            - restore_cache:
+                name: Restore Vite+ dependency cache
+                keys:
+                  - setup-vp-v1-{{ checksum ".setup-vp/cache-scope" }}-{{ checksum ".setup-vp/cache-key" }}
+                  - setup-vp-v1-{{ checksum ".setup-vp/cache-scope" }}-
+      - run:
+          name: Set up Vite+ (finalize)
+          environment:
+            SETUP_VP_VERSION: "<< parameters.version >>"
+            SETUP_VP_VERSION_FILE: "<< parameters.version-file >>"
+            SETUP_VP_NODE_VERSION: "<< parameters.node-version >>"
+            SETUP_VP_NODE_VERSION_FILE: "<< parameters.node-version-file >>"
+            SETUP_VP_WORKING_DIRECTORY: "<< parameters.working-directory >>"
+            SETUP_VP_RUN_INSTALL: "<< parameters.run-install >>"
+            SETUP_VP_SFW: "<< parameters.sfw >>"
+            SETUP_VP_PACKAGE_MANAGER: "<< parameters.package-manager >>"
+            SETUP_VP_NODE_MANAGER: "<< parameters.node-manager >>"
+            SETUP_VP_REGISTRY_URL: "<< parameters.registry-url >>"
+            SETUP_VP_SCOPE: "<< parameters.scope >>"
+            SETUP_VP_CACHE: "<< parameters.cache >>"
+            SETUP_VP_CACHE_SAVE: "<< parameters.cache-save >>"
+            SETUP_VP_CACHE_DEPENDENCY_PATH: "<< parameters.cache-dependency-path >>"
+            SETUP_VP_SETUP_REF: "<< parameters.setup-ref >>"
+          command: |
+            set -eu
+
+            # Bash sources $BASH_ENV, which holds the state that the prepare step exported.
+            if [ -z "${SETUP_VP_RUNTIME_PATH:-}" ] || [ -z "${SETUP_VP_BOOTSTRAP_NODE:-}" ]; then
+              echo "setup-vp: the prepare step state is missing; run the setup-vp steps in Bash." >&2
+              exit 1
+            fi
+            "$SETUP_VP_BOOTSTRAP_NODE" "$SETUP_VP_RUNTIME_PATH" finalize
+      - when:
+          condition:
+            and:
+              - << parameters.cache >>
+              - << parameters.cache-save >>
+          steps:
+            - save_cache:
+                name: Save Vite+ dependency cache
+                key: setup-vp-v1-{{ checksum ".setup-vp/cache-scope" }}-{{ checksum ".setup-vp/cache-key" }}
+                paths:
+                  - .setup-vp-cache

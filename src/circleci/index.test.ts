@@ -1,0 +1,271 @@
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { installVitePlus } from "../ci/install-viteplus.js";
+import { getCommandOutput, run } from "../ci/process.js";
+import { runFinalize, runPrepare } from "./index.js";
+
+vi.mock("../ci/process.js", () => ({
+  commandPath: vi.fn(),
+  getCommandOutput: vi.fn(),
+  run: vi.fn(),
+  runWithOutput: vi.fn(async () => ({ exitCode: 0, stdout: "", stderr: "" })),
+}));
+vi.mock("../ci/install-viteplus.js", () => ({ installVitePlus: vi.fn(async () => {}) }));
+
+const directories: Array<string> = [];
+afterEach(() => {
+  vi.clearAllMocks();
+  vi.restoreAllMocks();
+  for (const dir of directories.splice(0)) {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function fixture(extraEnv: NodeJS.ProcessEnv = {}) {
+  const root = mkdtempSync(path.join(tmpdir(), "setup-vp-circleci-"));
+  directories.push(root);
+  const store = path.join(root, "store");
+  const bashEnv = path.join(root, "bash.env");
+  writeFileSync(path.join(root, "package.json"), JSON.stringify({ name: "fixture" }));
+  vi.mocked(getCommandOutput).mockImplementation((_command, args) => {
+    if (args[0] === "env") {
+      return JSON.stringify({ node: { version: "24.11.1", source: "session" } });
+    }
+    return args[0] === "pm" ? store : "vp v0.3.1";
+  });
+  const env: NodeJS.ProcessEnv = {
+    PATH: process.env.PATH,
+    HOME: root,
+    BASH_ENV: bashEnv,
+    SETUP_VP_VERSION: "0.3.1",
+    SETUP_VP_RUN_INSTALL: "false",
+    ...extraEnv,
+  };
+  return { root, store, bashEnv, env };
+}
+
+// Read the exports the same way CircleCI does: Bash sources the file.
+function sourceBashEnv(file: string, names: Array<string>): Array<string> {
+  const script = `. "$1"; shift; for name; do printf '%s\\0' "\${!name-<unset>}"; done`;
+  const result = spawnSync("bash", ["-c", script, "bash", file, ...names], { encoding: "utf8" });
+  expect(result.status, result.stderr).toBe(0);
+  return result.stdout.split("\0").slice(0, -1);
+}
+
+describe("CircleCI prepare", () => {
+  it("requires BASH_ENV before it installs Vite+", async () => {
+    const { root, env } = fixture({ BASH_ENV: "" });
+    await expect(runPrepare(env, root)).rejects.toThrow("BASH_ENV is not set");
+    expect(installVitePlus).not.toHaveBeenCalled();
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "exports hostile values to BASH_ENV as literal data",
+    async () => {
+      const { root, bashEnv, env } = fixture();
+      const hostile = `/opt/it's a "bin":$(touch ${root}/pwned)\`id\`\n$HOME`;
+      vi.mocked(installVitePlus).mockImplementationOnce(async (_version, options) => {
+        options?.exportPath?.(hostile);
+        return undefined;
+      });
+
+      await runPrepare(env, root);
+
+      const [exportedPath, node, version] = sourceBashEnv(bashEnv, [
+        "PATH",
+        "SETUP_VP_BOOTSTRAP_NODE",
+        "SETUP_VP_RESOLVED_VERSION",
+      ]);
+      expect(exportedPath).toBe(hostile);
+      expect(node).toBe(process.execPath);
+      expect(version).toBe("0.3.1");
+      expect(existsSync(path.join(root, "pwned"))).toBe(false);
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "adds only the new PATH directories, so that a nested script keeps its PATH",
+    async () => {
+      const { root, bashEnv, env } = fixture();
+      const bin = `/opt/it's a $(touch ${root}/pwned) bin`;
+      const fallback = "/opt/fallback bin";
+      vi.mocked(installVitePlus).mockImplementationOnce(async (_version, options) => {
+        options?.exportPath?.(`${bin}:${env.PATH}:${fallback}`);
+        return undefined;
+      });
+
+      await runPrepare(env, root);
+
+      // Bash sources $BASH_ENV again in each nested script. Source it two times with a
+      // directory that the caller added after the step started.
+      // --norc: Bash reads ~/.bashrc when stdin is a socket, as with spawnSync on macOS.
+      const script = `. "$1"; . "$1"; printf '%s' "$PATH"`;
+      const result = spawnSync("bash", ["--norc", "-c", script, "bash", bashEnv], {
+        encoding: "utf8",
+        env: { HOME: root, PATH: `/caller/bin:${env.PATH}` },
+      });
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout).toBe(`${bin}:/caller/bin:${env.PATH}:${fallback}`);
+      expect(existsSync(path.join(root, "pwned"))).toBe(false);
+    },
+  );
+
+  it("selects the resolved Node.js version after installation", async () => {
+    const { root, env } = fixture({ SETUP_VP_NODE_VERSION: "22.15.0" });
+    await runPrepare(env, root);
+    expect(run).toHaveBeenCalledWith("vp", ["env", "use", "22.15.0"], { cwd: root });
+  });
+
+  it("writes no cache files when the cache is off", async () => {
+    const { root, env } = fixture();
+    await runPrepare(env, root);
+    expect(existsSync(path.join(root, ".setup-vp/cache-key"))).toBe(false);
+    expect(existsSync(path.join(root, ".setup-vp-cache"))).toBe(false);
+  });
+
+  // CircleCI renders `cache: true` as "1" in the step environment.
+  it.each(["true", "1"])("writes cache keys when the cache value is %j", async (cache) => {
+    const { root, env } = fixture({ SETUP_VP_CACHE: cache });
+    writeFileSync(path.join(root, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n");
+
+    await runPrepare(env, root);
+
+    expect(readFileSync(path.join(root, ".setup-vp/cache-scope"), "utf8")).toBe(
+      `${process.platform}-${process.arch}-pnpm\n`,
+    );
+    expect(readFileSync(path.join(root, ".setup-vp/cache-key"), "utf8")).toBe(
+      `${createHash("sha256").update("lockfileVersion: '9.0'\n").digest("hex")}\n`,
+    );
+    expect(existsSync(path.join(root, ".setup-vp-cache"))).toBe(true);
+  });
+
+  it("writes disabled cache keys when the project has no lock file", async () => {
+    const { root, env } = fixture({ SETUP_VP_CACHE: "true" });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    await runPrepare(env, root);
+
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("no supported lock file"));
+    expect(readFileSync(path.join(root, ".setup-vp/cache-scope"), "utf8")).toBe("disabled\n");
+    expect(readFileSync(path.join(root, ".setup-vp/cache-key"), "utf8")).toBe("disabled\n");
+    // save_cache still runs, so its path must exist.
+    expect(existsSync(path.join(root, ".setup-vp-cache"))).toBe(true);
+  });
+
+  it("removes cache state from an earlier job", async () => {
+    const { root, env } = fixture();
+    mkdirSync(path.join(root, ".setup-vp"));
+    writeFileSync(path.join(root, ".setup-vp/cache-state.json"), "{}");
+    await runPrepare(env, root);
+    expect(existsSync(path.join(root, ".setup-vp/cache-state.json"))).toBe(false);
+  });
+});
+
+describe("CircleCI finalize", () => {
+  it.skipIf(process.platform === "win32")(
+    "exports the outputs and no real registry token",
+    async () => {
+      const { root, bashEnv, env } = fixture({
+        SETUP_VP_REGISTRY_URL: "https://npm.example.com",
+        NODE_AUTH_TOKEN: "real-secret-token",
+      });
+      vi.spyOn(console, "log").mockImplementation(() => {});
+
+      await runFinalize(env, root);
+
+      expect(readFileSync(bashEnv, "utf8")).not.toContain("real-secret-token");
+      const [version, node, cacheHit, token, userConfig] = sourceBashEnv(bashEnv, [
+        "SETUP_VP_INSTALLED_VERSION",
+        "SETUP_VP_INSTALLED_NODE_VERSION",
+        "SETUP_VP_CACHE_HIT",
+        "NODE_AUTH_TOKEN",
+        "NPM_CONFIG_USERCONFIG",
+      ]);
+      expect(version).toBe("0.3.1");
+      expect(node).toBe("24.11.1");
+      expect(cacheHit).toBe("false");
+      expect(token).toBe("<unset>");
+      expect(readFileSync(userConfig, "utf8")).toContain(
+        "//npm.example.com/:_authToken=${NODE_AUTH_TOKEN}",
+      );
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "exports the placeholder token when no token is set",
+    async () => {
+      const { root, bashEnv, env } = fixture({ SETUP_VP_REGISTRY_URL: "https://npm.example.com" });
+      vi.spyOn(console, "log").mockImplementation(() => {});
+      await runFinalize(env, root);
+      expect(sourceBashEnv(bashEnv, ["NODE_AUTH_TOKEN"])).toEqual(["XXXXX-XXXXX-XXXXX-XXXXX"]);
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "keeps a token that a later command sets in place of the placeholder",
+    async () => {
+      const { root, bashEnv, env } = fixture({ SETUP_VP_REGISTRY_URL: "https://npm.example.com" });
+      vi.spyOn(console, "log").mockImplementation(() => {});
+      await runFinalize(env, root);
+
+      // Bash sources $BASH_ENV again in a nested script that a command starts with a real token.
+      const result = spawnSync(
+        "bash",
+        ["--norc", "-c", `. "$1"; printf '%s' "$NODE_AUTH_TOKEN"`, "bash", bashEnv],
+        { encoding: "utf8", env: { HOME: root, PATH: env.PATH, NODE_AUTH_TOKEN: "real-token" } },
+      );
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout).toBe("real-token");
+    },
+  );
+
+  it("restores the snapshot, reports the hit, and saves the store", async () => {
+    const { root, store, env } = fixture({ SETUP_VP_CACHE: "true" });
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    writeFileSync(path.join(root, "package-lock.json"), "{}");
+    await runPrepare(env, root);
+    const snapshot = path.join(root, ".setup-vp-cache", process.platform, process.arch, "npm");
+    mkdirSync(path.join(snapshot, "packages"), { recursive: true });
+    writeFileSync(path.join(snapshot, "packages/restored"), "from cache");
+    writeFileSync(
+      path.join(snapshot, "lock-hash"),
+      createHash("sha256").update("{}").digest("hex"),
+    );
+
+    await runFinalize(env, root);
+
+    expect(readFileSync(path.join(store, "restored"), "utf8")).toBe("from cache");
+    expect(readFileSync(env.BASH_ENV!, "utf8")).toContain("export SETUP_VP_CACHE_HIT='true'\n");
+    expect(env.SETUP_VP_SFW_CACHE_DIR).toBe(path.join(root, ".setup-vp-cache/sfw"));
+  });
+
+  it.each(["false", "0", ""])("does not save the snapshot when cache-save is %j", async (save) => {
+    const { root, store, env } = fixture({ SETUP_VP_CACHE: "1", SETUP_VP_CACHE_SAVE: save });
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    writeFileSync(path.join(root, "package-lock.json"), "{}");
+    await runPrepare(env, root);
+    mkdirSync(store);
+    writeFileSync(path.join(store, "installed"), "new package");
+
+    await runFinalize(env, root);
+
+    expect(existsSync(path.join(root, ".setup-vp-cache", process.platform))).toBe(false);
+  });
+
+  it("rejects invalid cache state", async () => {
+    const { root, env } = fixture({ SETUP_VP_CACHE: "true" });
+    mkdirSync(path.join(root, ".setup-vp"));
+    writeFileSync(path.join(root, ".setup-vp/cache-state.json"), JSON.stringify({ ready: "yes" }));
+    await expect(runFinalize(env, root)).rejects.toThrow("Invalid CircleCI cache state");
+  });
+
+  it("fails when vp is not available after setup", async () => {
+    const { root, env } = fixture();
+    vi.mocked(getCommandOutput).mockReturnValue(undefined);
+    await expect(runFinalize(env, root)).rejects.toThrow("Failed to verify Vite+ installation");
+  });
+});

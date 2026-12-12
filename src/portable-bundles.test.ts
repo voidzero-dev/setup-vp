@@ -8,6 +8,7 @@ import { spawnSync } from "node:child_process";
 const distRoot = fileURLToPath(new URL("../dist", import.meta.url));
 const azureDist = `${distRoot}/azure/index.mjs`;
 const gitlabDist = `${distRoot}/gitlab/index.mjs`;
+const circleciDist = `${distRoot}/circleci/index.mjs`;
 const actionDist = `${distRoot}/index.mjs`;
 
 describe("portable CI bundles", () => {
@@ -72,6 +73,40 @@ describe("portable CI bundles", () => {
     expect(azure).not.toMatch(/\bfrom["']\.\.\//);
     expect(gitlab).not.toMatch(/\bfrom["']\.\.\//);
     expect(readFileSync(actionDist, "utf8")).toContain("@actions/");
+  });
+
+  it("builds the CircleCI bundle as one file without @actions imports", () => {
+    const circleci = readFileSync(circleciDist, "utf8");
+    expect(circleci).not.toContain("@actions/");
+    expect(circleci).not.toMatch(/\bfrom["']\.\.\//);
+  });
+
+  it("fails invalid CircleCI phase with a controlled message", () => {
+    const result = spawnSync(process.execPath, [circleciDist, "invalid-phase"], {
+      encoding: "utf8",
+      timeout: 10_000,
+    });
+    expect(result.error).toBeUndefined();
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('invalid phase "invalid-phase"');
+  }, 15_000);
+
+  it("fails standalone CircleCI finalize when vp is unavailable", () => {
+    const root = mkdtempSync(path.join(tmpdir(), "setup-vp-missing-command-"));
+    try {
+      const result = spawnSync(process.execPath, [circleciDist, "finalize"], {
+        cwd: root,
+        env: { PATH: root, BASH_ENV: path.join(root, "bash.env"), SETUP_VP_RUN_INSTALL: "false" },
+        encoding: "utf8",
+        timeout: 10_000,
+      });
+      expect(result.error).toBeUndefined();
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain("Failed to verify Vite+ installation");
+      expect(existsSync(path.join(root, "bash.env"))).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("fails invalid azure phase with a controlled message", () => {

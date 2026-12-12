@@ -6,7 +6,7 @@ const { version } = manifest;
 const releaseRef = `v${version}`;
 
 describe("release bootstrap defaults", () => {
-  it.each(["gitlab/bootstrap.sh", "azure/bootstrap.sh"])(
+  it.each(["gitlab/bootstrap.sh", "azure/bootstrap.sh", "circleci/bootstrap.sh"])(
     "%s defaults to the package.json release",
     (file) => {
       const script = readFileSync(new URL(`../${file}`, import.meta.url), "utf8");

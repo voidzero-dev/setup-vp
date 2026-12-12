@@ -1,0 +1,206 @@
+name: CircleCI E2E
+run-name: "CircleCI E2E: ${{ github.event.pull_request.head.sha || inputs.setup_ref || github.sha }}"
+
+on:
+  pull_request:
+    branches: [main]
+    types: [labeled]
+  workflow_dispatch:
+    inputs:
+      pull_request:
+        description: "Optional PR number. Requires setup_ref to be its reviewed head SHA."
+        required: false
+        default: ""
+      setup_ref:
+        description: "Exact commit SHA or release tag. If empty, test this workflow commit."
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  circleci-e2e:
+    name: CircleCI E2E
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'pull_request' && github.event.action == 'labeled' &&
+       github.event.label.name == 'run-e2e' &&
+       github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    # Fork PRs use manual dispatch on main. Never check out or execute PR files.
+    steps:
+      - name: Resolve test parameters
+        id: parameters
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_ACTION: ${{ github.event.action }}
+          EVENT_LABEL: ${{ github.event.label.name }}
+          LABEL_ACTOR: ${{ github.event.sender.login }}
+          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pull_request }}
+          SETUP_REF: ${{ github.event.pull_request.head.sha || inputs.setup_ref }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          case "$EVENT_NAME" in
+            workflow_dispatch) ;;
+            pull_request)
+              if [ "$EVENT_ACTION" != labeled ] || [ "$EVENT_LABEL" != run-e2e ] ||
+                ! [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ && "$SETUP_REF" =~ ^[0-9a-f]{40}$ ]]; then
+                echo "::error::CircleCI E2E requires a run-e2e label event with an exact PR head SHA."
+                exit 1
+              fi
+              # Check the original labeler, including when someone reruns this job.
+              permission="$(gh api "repos/${GITHUB_REPOSITORY}/collaborators/${LABEL_ACTOR}/permission" --jq '.permission')"
+              case "$permission" in
+                admin | write) ;;
+                *) echo "::error::Adding run-e2e requires repository write access."; exit 1 ;;
+              esac
+              ;;
+            *) echo "::error::Unsupported CircleCI E2E event."; exit 1 ;;
+          esac
+
+          setup_vp_ref="${SETUP_REF:-$GITHUB_SHA}"
+          ref_pattern='^([0-9a-f]{40}|v[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?)$'
+          if ! [[ "$setup_vp_ref" =~ $ref_pattern ]]; then
+            echo "::error::setup_ref must be an exact commit SHA or release tag."
+            exit 1
+          fi
+
+          if [ -n "$PR_NUMBER" ]; then
+            if ! [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ && "$SETUP_REF" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::error::Enter a valid PR number and its reviewed 40-character head SHA."
+              exit 1
+            fi
+            pull_request="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}")"
+            if ! jq -e --arg sha "$SETUP_REF" --arg repo "$GITHUB_REPOSITORY" \
+              '.state == "open" and .head.sha == $sha and .head.repo != null and
+               .base.repo.full_name == $repo and .base.ref == "main"' \
+              <<< "$pull_request" > /dev/null; then
+              echo "::error::The PR changed or no longer targets main. Review its current head and start a new run."
+              exit 1
+            fi
+            if [ "$EVENT_NAME" = pull_request ] && ! jq -e --arg repo "$GITHUB_REPOSITORY" \
+              '.head.repo.full_name == $repo and any(.labels[]; .name == "run-e2e")' \
+              <<< "$pull_request" > /dev/null; then
+              echo "::error::Label requests require a same-repository PR with run-e2e. Use manual dispatch on main for forks."
+              exit 1
+            fi
+          fi
+
+          echo "setup_vp_ref=$setup_vp_ref" >> "$GITHUB_OUTPUT"
+
+      - name: Trigger CircleCI pipeline
+        id: trigger
+        env:
+          CIRCLECI_PROJECT_ID: ${{ vars.CIRCLECI_E2E_PROJECT_ID }}
+          CIRCLECI_PIPELINE_DEFINITION_ID: ${{ vars.CIRCLECI_E2E_PIPELINE_DEFINITION_ID }}
+          CIRCLECI_TRIGGER_TOKEN: ${{ secrets.CIRCLECI_TRIGGER_TOKEN }}
+          SETUP_VP_REF: ${{ steps.parameters.outputs.setup_vp_ref }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "$CIRCLECI_TRIGGER_TOKEN" ]; then
+            echo "::error::This repository does not have the CIRCLECI_TRIGGER_TOKEN secret."
+            exit 1
+          fi
+          uuid_pattern='^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+          if ! [[ "$CIRCLECI_PROJECT_ID" =~ $uuid_pattern && "$CIRCLECI_PIPELINE_DEFINITION_ID" =~ $uuid_pattern ]]; then
+            echo "::error::Set the CIRCLECI_E2E_PROJECT_ID and CIRCLECI_E2E_PIPELINE_DEFINITION_ID repository variables."
+            exit 1
+          fi
+
+          body="$(jq -n --arg ref "$SETUP_VP_REF" --arg definition "$CIRCLECI_PIPELINE_DEFINITION_ID" '{
+            data: {
+              attributes: {
+                config: { branch: "main" },
+                checkout: { branch: "main" },
+                parameters: { "setup-ref": $ref }
+              },
+              references: { pipeline: { id: $definition } }
+            }
+          }')"
+          # Without filter[project_id], the request returns 404 for a GitHub App project.
+          response="$(curl --silent --show-error --fail-with-body \
+            --request POST \
+            --header "Authorization: Bearer $CIRCLECI_TRIGGER_TOKEN" \
+            --header "Content-Type: application/json" \
+            --data "$body" \
+            "https://circleci.com/api/v3/runs?filter%5Bproject_id%5D=${CIRCLECI_PROJECT_ID}")"
+
+          pipeline_id="$(jq -er '.data.id' <<< "$response")"
+          echo "Triggered CircleCI pipeline: $pipeline_id"
+          echo "pipeline_id=$pipeline_id" >> "$GITHUB_OUTPUT"
+
+          {
+            echo "### CircleCI E2E"
+            echo
+            echo "- Pipeline ID: \`$pipeline_id\`"
+            echo "- setup-vp ref: \`$SETUP_VP_REF\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Wait for CircleCI pipeline
+        env:
+          CIRCLECI_PIPELINE_ID: ${{ steps.trigger.outputs.pipeline_id }}
+        run: |
+          set -euo pipefail
+
+          # The test project is public, so these reads need no token.
+          api_url="https://circleci.com/api/v2/pipeline/${CIRCLECI_PIPELINE_ID}"
+          deadline=$((SECONDS + 1800))
+          previous_status=""
+          final_status="timed_out"
+          pipeline='{}'
+          workflows='{"items":[]}'
+
+          while [ "$SECONDS" -lt "$deadline" ]; do
+            if pipeline="$(curl --silent --show-error --fail --retry 3 --retry-delay 2 "$api_url")" &&
+              workflows="$(curl --silent --show-error --fail --retry 3 --retry-delay 2 "$api_url/workflow")"; then
+              # A pipeline with a config error has the state "errored" and no workflow.
+              status="$(jq -r --argjson pipeline "$pipeline" '
+                [.items[].status] as $statuses |
+                if $pipeline.state == "errored" then "errored"
+                elif ($statuses | length) == 0 then "pending"
+                elif any($statuses[]; . == "failed" or . == "error" or . == "canceled" or
+                  . == "unauthorized" or . == "not_run") then "failed"
+                elif all($statuses[]; . == "success") then "success"
+                else "running" end' <<< "$workflows")"
+              if [ "$status" != "$previous_status" ]; then
+                echo "CircleCI pipeline status: $status"
+                previous_status="$status"
+              fi
+
+              case "$status" in
+                success | failed | errored)
+                  final_status="$status"
+                  break
+                  ;;
+              esac
+            else
+              echo "The workflow could not read the CircleCI pipeline status. It will try again."
+            fi
+            sleep 10
+          done
+
+          {
+            echo "- Result: \`$final_status\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ "$final_status" = "success" ]; then
+            echo "CircleCI pipeline passed: $CIRCLECI_PIPELINE_ID"
+            exit 0
+          fi
+
+          echo "CircleCI pipeline did not pass: $CIRCLECI_PIPELINE_ID"
+          jq -r '.errors[]? | "\(.type)\t\(.message)"' <<< "$pipeline"
+          for workflow_id in $(jq -r '.items[].id' <<< "$workflows"); do
+            if jobs="$(curl --silent --show-error --fail --retry 3 --retry-delay 2 \
+              "https://circleci.com/api/v2/workflow/${workflow_id}/job")"; then
+              jq -r '.items | sort_by(.name)[] | "\(.status)\t\(.name)\t\(.job_number // "")"' <<< "$jobs"
+            fi
+          done
+          echo "::error::CircleCI pipeline finished with status $final_status."
+          exit 1
