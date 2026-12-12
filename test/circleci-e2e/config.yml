@@ -1,0 +1,56 @@
+# The CircleCI E2E test project uses this file as its `.circleci/config.yml`.
+# `.github/workflows/circleci-e2e.yml` starts a pipeline with `setup-ref`.
+# One parameter selects the orb YAML, the bootstrap script, and the runtime bundle.
+version: 2.1
+
+parameters:
+  setup-ref:
+    type: string
+    default: main
+
+orbs:
+  setup-vp: https://raw.githubusercontent.com/voidzero-dev/setup-vp/<< pipeline.parameters.setup-ref >>/circleci/setup-vp.yml
+
+commands:
+  check:
+    steps:
+      - run:
+          name: Check Vite+ in a later step
+          command: |
+            vp --version
+            node -e "require('is-number')"
+            echo "setup-ref: << pipeline.parameters.setup-ref >>"
+            echo "SETUP_VP_INSTALLED_VERSION=$SETUP_VP_INSTALLED_VERSION"
+            echo "SETUP_VP_CACHE_HIT=$SETUP_VP_CACHE_HIT"
+            test -n "$SETUP_VP_INSTALLED_VERSION"
+
+jobs:
+  install:
+    docker:
+      - image: cimg/node:24.11
+    steps:
+      - checkout
+      - setup-vp/setup:
+          setup-ref: << pipeline.parameters.setup-ref >>
+          cache: true
+      - check
+  # This job runs after `install` has saved the cache, so the exact key must hit.
+  cache-hit:
+    docker:
+      - image: cimg/node:24.11
+    steps:
+      - checkout
+      - setup-vp/setup:
+          setup-ref: << pipeline.parameters.setup-ref >>
+          cache: true
+      - check
+      - run:
+          name: Check the cache hit
+          command: test "$SETUP_VP_CACHE_HIT" = true
+
+workflows:
+  e2e:
+    jobs:
+      - install
+      - cache-hit:
+          requires: [install]
