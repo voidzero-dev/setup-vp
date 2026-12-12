@@ -75,6 +75,10 @@ export interface CacheMetadata {
   lockType?: string;
 }
 
+/**
+ * Check cache state that one phase reads from a file that an earlier phase wrote.
+ * The file can be stale or changed, so check its shape before the runtime uses it.
+ */
 export function isCacheMetadata(value: unknown): value is CacheMetadata {
   return (
     hasField(value, "ready") &&

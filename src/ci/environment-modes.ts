@@ -3,7 +3,10 @@ import { packageManagerArgs, parsePackageManager } from "./package-manager.js";
 import { getCommandOutput, run } from "./process.js";
 import type { RuntimeEnv } from "./types.js";
 
-// Switch to the image's Node.js after installation, preserving package-manager management.
+/**
+ * Switch to the image's Node.js after installation, preserving package-manager management.
+ * Run it after the install, because it calls `vp`.
+ */
 export function applyEnvironmentModes(
   env: RuntimeEnv = process.env,
   runFn: typeof run = run,
