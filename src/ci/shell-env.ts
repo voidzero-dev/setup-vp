@@ -10,6 +10,22 @@ export function shellQuote(value: string): string {
   return `'${String(value).replaceAll("'", String.raw`'\''`)}'`;
 }
 
+/** Check one variable, then append the line that `toLine` gives to the env file. */
+function appendShellEnvLine(
+  name: string,
+  value: string | undefined,
+  env: NodeJS.ProcessEnv,
+  toLine: (value: string) => string,
+): void {
+  if (!env.SETUP_VP_ENV_FILE || value === undefined) {
+    return;
+  }
+  if (!ENV_NAME_RE.test(name)) {
+    throw new Error("Invalid environment variable name");
+  }
+  writeFileSync(env.SETUP_VP_ENV_FILE, toLine(value), { encoding: "utf8", flag: "a" });
+}
+
 /**
  * Append one variable to the env file that later steps load (`$BASH_ENV` on CircleCI).
  * Use this function for each write to that file: it rejects unsafe names and quotes each value.
@@ -19,20 +35,11 @@ export function exportShellEnv(
   value: string | undefined,
   env: NodeJS.ProcessEnv = process.env,
 ): void {
-  if (!env.SETUP_VP_ENV_FILE || value === undefined) {
-    return;
-  }
-  if (!ENV_NAME_RE.test(name)) {
-    throw new Error("Invalid environment variable name");
-  }
-  const line =
+  appendShellEnvLine(name, value, env, (text) =>
     env.SETUP_VP_ENV_FORMAT === "powershell"
-      ? `$env:${name} = '${value.replaceAll("'", "''")}'\n`
-      : `export ${name}=${shellQuote(value)}\n`;
-  writeFileSync(env.SETUP_VP_ENV_FILE, line, {
-    encoding: "utf8",
-    flag: "a",
-  });
+      ? `$env:${name} = '${text.replaceAll("'", "''")}'\n`
+      : `export ${name}=${shellQuote(text)}\n`,
+  );
 }
 
 /**
@@ -45,16 +52,11 @@ export function exportShellEnvDefault(
   value: string | undefined,
   env: NodeJS.ProcessEnv = process.env,
 ): void {
-  if (!env.SETUP_VP_ENV_FILE || value === undefined) {
-    return;
-  }
-  if (!ENV_NAME_RE.test(name)) {
-    throw new Error("Invalid environment variable name");
-  }
-  writeFileSync(
-    env.SETUP_VP_ENV_FILE,
-    `if [ -z "\${${name}:-}" ]; then export ${name}=${shellQuote(value)}; fi\n`,
-    { encoding: "utf8", flag: "a" },
+  appendShellEnvLine(
+    name,
+    value,
+    env,
+    (text) => `if [ -z "\${${name}:-}" ]; then export ${name}=${shellQuote(text)}; fi\n`,
   );
 }
 
