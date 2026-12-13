@@ -90,6 +90,12 @@ The inline script and `bootstrap.sh` validate `setup-ref` with the same pattern 
 
 The runtime appends `export NAME='value'` lines to `$BASH_ENV` through the shared `exportShellEnv` quoting (`src/ci/shell-env.ts`). No other code writes to `$BASH_ENV`. CircleCI sources `$BASH_ENV` with Bash at the start of each later step ([env vars](https://circleci.com/docs/guides/security/env-vars/)).
 
+`PATH` is the exception. Bash also sources `$BASH_ENV` at the start of each nested non-interactive script, so a full `PATH` value replaces the `PATH` that a parent process changed. The runtime writes one guarded line for each directory that setup-vp added, through `extendShellPath` in the same file. The line does nothing when the directory is already in `PATH`:
+
+```sh
+case ":${PATH}:" in *:'/home/circleci/.local/share/vite-plus/bin':*) ;; *) export PATH='/home/circleci/.local/share/vite-plus/bin':"${PATH}" ;; esac
+```
+
 `$BASH_ENV` is executable shell. It is the CircleCI equivalent of the Azure `##vso[` sink that [#214](https://github.com/voidzero-dev/setup-vp/pull/214) hardens. Values such as versions come from project files. Each value must go through `shellQuote`; raw appends are not permitted. `exportShellEnv` is in `src/ci/` so that GitLab and CircleCI share one tested implementation.
 
 CircleCI logs have no logging-command syntax, so the plain-diagnostic escaping in #214 is not necessary for CircleCI.
@@ -158,8 +164,11 @@ v1 caches dependencies only. The toolchain cache (`~/.vite-plus`, managed Node.j
 
 From #227, plus items that the CircleCI docs do not answer:
 
-- [ ] **Install.** A Linux Docker job and a macOS job install the pinned Vite+ version, and later steps find `vp` on `PATH`.
-- [ ] **Cache.** A second run restores the dependency cache, and a lockfile change misses the exact key.
+- [x] **Install.** A Linux Docker job (`cimg/node:24.11`) and a macOS job (Xcode 27.2 image, `m4pro.medium`) install Vite+ with the orb and `setup-ref` pinned to 5ede423. A later step finds `vp` on `PATH` and reads `SETUP_VP_INSTALLED_VERSION`.
+- [x] **Cache.** In the same jobs, a run with a new lockfile misses the exact key, restores the newest cache with the same scope prefix, reports `SETUP_VP_CACHE_HIT=false`, and saves a cache with the new key. The next run restores that cache and reports `SETUP_VP_CACHE_HIT=true`.
+- [x] **Boolean parameters.** CircleCI Cloud renders a boolean parameter in a step `environment` as `1` for true, not as `true`. `circleci config process` shows `true`, so only a real run shows the value. The runtime accepts `1` and `true` for `cache`, `cache-save`, and `sfw`.
+- [x] **Nested scripts.** Bash sources `$BASH_ENV` in each nested non-interactive script. With a full `PATH` value in `$BASH_ENV`, pyenv and rbenv init on the macOS image failed in each step after prepare (`pyenv-commands: command not found`), because their scripts lost the directory that the parent added to `PATH`. With the guarded lines in [Environment Export](#environment-export), the steps print no shell errors.
+- [x] **Temporary directory on macOS.** `mktemp` gives a path under the `/var` symlink. Node.js resolves the symlink in `import.meta.url` but not in `process.argv[1]`, so the runtime must compare real paths to detect direct execution.
 - [x] **Allow-list.** An org without a matching prefix gets a compile-time pipeline error on CircleCI Cloud: `Orb <url> is not permitted by the organization's URL orb allow-list.` CircleCI CLI 1.23.0 reports the same text from `circleci config validate`. The README quotes this text and links to the allow-list guide.
 - [x] **Checksum of a generated file.** The official node orb copies the lockfile to `/tmp/node-project-lockfile` in a `run` step and uses `{{ checksum "/tmp/node-project-lockfile" }}` in `restore_cache` and `save_cache` ([install-packages.yml](https://raw.githubusercontent.com/CircleCI-Public/node-orb/master/src/commands/install-packages.yml), [determine-lockfile.sh](https://raw.githubusercontent.com/CircleCI-Public/node-orb/master/src/scripts/packages/determine-lockfile.sh)). CircleCI resolves templates during step execution, and the file must not change between restore and save ([configuration reference](https://circleci.com/docs/reference/configuration-reference/)). When no lockfile exists, the orb writes an empty file with `touch`. The behavior for a missing file and for `~` in the path is not documented, so the design always writes the file and uses no `~`.
 - [x] **Parameter substitution.** With CircleCI CLI 1.23.0, `circleci config process` keeps a parameter with quotes, a colon, newlines, `$(...)`, backticks, and `${...}` as one literal `environment:` value, quoted or not. The compiler also expands `<< ... >>` inside the value: `<< pipeline.id >>` becomes the pipeline ID, and `<< parameters.x >>`, an unknown name, or an unclosed `<<` fails compilation. Users therefore cannot pass a literal `<<`. The README documents this limit. `save_cache` with `when: always` inside a `when` block also compiles.
