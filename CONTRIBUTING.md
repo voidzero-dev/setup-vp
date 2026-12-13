@@ -148,7 +148,7 @@ No workflow starts the CircleCI E2E yet. Run it by hand in a CircleCI project th
          - setup-vp/setup:
              setup-ref: <SHA>
              cache: true
-         - run: vp --version && echo "cache hit: $SETUP_VP_CACHE_HIT"
+         - run: 'vp --version && echo "cache hit: $SETUP_VP_CACHE_HIT"'
 
    workflows:
      e2e:
