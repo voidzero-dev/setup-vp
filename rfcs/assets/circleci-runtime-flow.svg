@@ -1,0 +1,107 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="610" viewBox="0 0 1120 610" role="img" aria-labelledby="title desc">
+  <title id="title">setup-vp CircleCI orb runtime flow</title>
+  <desc id="desc">The setup-vp/setup command runs five steps in a CircleCI job: run prepare, restore_cache, run finalize, save_cache, and later user steps. Repository files are fetched at setup-ref. Job state passes between steps through $BASH_ENV, cache key files, and the .setup-vp-cache directory.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="strokeWidth">
+      <path class="arrow-fill" d="M 0 0 L 10 5 L 0 10 z" />
+    </marker>
+    <style>
+      .frame { fill: #ffffff; stroke: #d1d5db; stroke-width: 1.2; }
+      .lane { fill: #f9fafb; stroke: #d1d5db; stroke-width: 1; }
+      .node { fill: #ffffff; stroke: #6b7280; stroke-width: 1.2; }
+      .node-native { fill: #ffffff; stroke: #9ca3af; stroke-width: 1.2; stroke-dasharray: 5 4; }
+      .row { fill: #ffffff; stroke: #e5e7eb; stroke-width: 1; }
+      .small { fill: #111827; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; font-weight: 500; }
+      .tiny { fill: #4b5563; font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 12px; }
+      .group-label { fill: #6b7280; font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
+      .caption { fill: #4b5563; font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 12px; }
+      .arrow { fill: none; stroke: #4b5563; stroke-width: 1.4; marker-end: url(#arrow); }
+      .arrow-fill { fill: #4b5563; }
+    </style>
+  </defs>
+
+  <rect class="frame" x="24" y="24" width="1072" height="562" rx="6" />
+
+  <text class="group-label" x="48" y="58">CircleCI job: setup-vp/setup command</text>
+  <rect class="lane" x="48" y="72" width="1024" height="236" rx="6" />
+
+  <rect class="node" x="72" y="100" width="176" height="64" rx="4" />
+  <text class="small" x="160" y="126" text-anchor="middle">run: prepare</text>
+  <text class="tiny" x="160" y="146" text-anchor="middle">bootstrap.sh, index.mjs</text>
+
+  <rect class="node-native" x="270" y="100" width="176" height="64" rx="4" />
+  <text class="small" x="358" y="126" text-anchor="middle">restore_cache</text>
+  <text class="tiny" x="358" y="146" text-anchor="middle">when: cache</text>
+
+  <rect class="node" x="468" y="100" width="176" height="64" rx="4" />
+  <text class="small" x="556" y="126" text-anchor="middle">run: finalize</text>
+  <text class="tiny" x="556" y="146" text-anchor="middle">index.mjs finalize</text>
+
+  <rect class="node-native" x="666" y="100" width="176" height="64" rx="4" />
+  <text class="small" x="754" y="126" text-anchor="middle">save_cache</text>
+  <text class="tiny" x="754" y="146" text-anchor="middle">when: cache, cache-save</text>
+
+  <rect class="node" x="864" y="100" width="176" height="64" rx="4" />
+  <text class="small" x="952" y="126" text-anchor="middle">later steps</text>
+  <text class="tiny" x="952" y="146" text-anchor="middle">user commands</text>
+
+  <path class="arrow" d="M 248 132 H 268" />
+  <path class="arrow" d="M 446 132 H 466" />
+  <path class="arrow" d="M 644 132 H 664" />
+  <path class="arrow" d="M 842 132 H 862" />
+
+  <text class="tiny" x="160" y="196" text-anchor="middle">Install Vite+.</text>
+  <text class="tiny" x="160" y="214" text-anchor="middle">Select Node.js.</text>
+  <text class="tiny" x="160" y="232" text-anchor="middle">Configure registry auth.</text>
+  <text class="tiny" x="160" y="250" text-anchor="middle">Write cache key files.</text>
+
+  <text class="tiny" x="358" y="196" text-anchor="middle">Key uses the checksums of</text>
+  <text class="tiny" x="358" y="214" text-anchor="middle">.setup-vp/cache-scope and</text>
+  <text class="tiny" x="358" y="232" text-anchor="middle">.setup-vp/cache-key.</text>
+
+  <text class="tiny" x="556" y="196" text-anchor="middle">Restore the snapshot.</text>
+  <text class="tiny" x="556" y="214" text-anchor="middle">Set up sfw, run vp install.</text>
+  <text class="tiny" x="556" y="232" text-anchor="middle">Save the snapshot.</text>
+  <text class="tiny" x="556" y="250" text-anchor="middle">Export the outputs.</text>
+
+  <text class="tiny" x="754" y="196" text-anchor="middle">Same key as restore_cache.</text>
+  <text class="tiny" x="754" y="214" text-anchor="middle">Path: .setup-vp-cache/</text>
+
+  <text class="tiny" x="952" y="196" text-anchor="middle">Bash sources $BASH_ENV</text>
+  <text class="tiny" x="952" y="214" text-anchor="middle">at the start of each step.</text>
+  <text class="tiny" x="952" y="232" text-anchor="middle">vp is on PATH.</text>
+
+  <text class="caption" x="72" y="290">Solid border: setup-vp runtime step. Dashed border: native CircleCI step that the orb adds.</text>
+
+  <text class="group-label" x="48" y="346">Repository files, fetched at setup-ref</text>
+  <rect class="lane" x="48" y="360" width="500" height="166" rx="6" />
+
+  <rect class="row" x="64" y="378" width="468" height="38" rx="4" />
+  <text class="small" x="80" y="402">circleci/setup-vp.yml</text>
+  <text class="tiny" x="290" y="402">URL orb; parameters as SETUP_VP_*</text>
+
+  <rect class="row" x="64" y="424" width="468" height="38" rx="4" />
+  <text class="small" x="80" y="448">circleci/bootstrap.sh</text>
+  <text class="tiny" x="290" y="448">downloads and runs the runtime</text>
+
+  <rect class="row" x="64" y="470" width="468" height="38" rx="4" />
+  <text class="small" x="80" y="494">dist/circleci/index.mjs</text>
+  <text class="tiny" x="290" y="494">bundle of src/circleci and src/ci</text>
+
+  <text class="group-label" x="572" y="346">Job state between steps</text>
+  <rect class="lane" x="572" y="360" width="500" height="166" rx="6" />
+
+  <rect class="row" x="588" y="378" width="468" height="38" rx="4" />
+  <text class="small" x="604" y="402">$BASH_ENV</text>
+  <text class="tiny" x="814" y="402">shell-quoted exports: PATH, outputs</text>
+
+  <rect class="row" x="588" y="424" width="468" height="38" rx="4" />
+  <text class="small" x="604" y="448">.setup-vp/cache-*</text>
+  <text class="tiny" x="814" y="448">written by prepare, read by keys</text>
+
+  <rect class="row" x="588" y="470" width="468" height="38" rx="4" />
+  <text class="small" x="604" y="494">.setup-vp-cache/</text>
+  <text class="tiny" x="814" y="494">fixed path that the cache stores</text>
+
+  <text class="caption" x="560" y="560" text-anchor="middle">Cache keys, cache paths, and when conditions are compile-time values. Runtime values reach later steps only through $BASH_ENV and files.</text>
+</svg>

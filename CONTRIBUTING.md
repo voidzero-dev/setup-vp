@@ -61,6 +61,7 @@ Use the shared primitives under [`src/ci/`](src/ci/) for portable runtime behavi
 
 - GitLab: edit the TypeScript runtime under [`src/gitlab/`](src/gitlab/). The template downloads and runs the `vp pack` bundle at `dist/gitlab/index.mjs`. See the [GitLab integration notes](rfcs/gitlab-integration.md) for design constraints and follow-up work.
 - Azure Pipelines: edit the runtime under [`src/azure/`](src/azure/). Azure cannot execute the GitHub Action bundle; the template runs `dist/azure/index.mjs` in `prepare` and `finalize` phases around `Cache@2`. See the [Azure integration notes](rfcs/azure-pipelines-integration.md) for the design, parity table, and cache semantics.
+- CircleCI (proposed): see the [CircleCI URL orb RFC](rfcs/circleci-integration.md) for the planned design and the CircleCI behavior that it depends on.
 
 ### Installer Node Selection
 
