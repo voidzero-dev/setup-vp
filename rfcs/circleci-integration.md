@@ -96,6 +96,12 @@ The runtime appends `export NAME='value'` lines to `$BASH_ENV` through the share
 case ":${PATH}:" in *:'/home/circleci/.local/share/vite-plus/bin':*) ;; *) export PATH='/home/circleci/.local/share/vite-plus/bin':"${PATH}" ;; esac
 ```
 
+`NODE_AUTH_TOKEN` is the second exception, for the same reason. A plain export of the placeholder replaces a real token that a later command sets for a nested Bash script. The runtime writes the placeholder through `exportShellEnvDefault` in the same file. The line exports the placeholder only when the variable is empty:
+
+```sh
+if [ -z "${NODE_AUTH_TOKEN:-}" ]; then export NODE_AUTH_TOKEN='<placeholder>'; fi
+```
+
 `$BASH_ENV` is executable shell. It is the CircleCI equivalent of the Azure `##vso[` sink that [#214](https://github.com/voidzero-dev/setup-vp/pull/214) hardens. Values such as versions come from project files. Each value must go through `shellQuote`; raw appends are not permitted. `exportShellEnv` is in `src/ci/` so that GitLab and CircleCI share one tested implementation.
 
 CircleCI logs have no logging-command syntax, so the plain-diagnostic escaping in #214 is not necessary for CircleCI.
