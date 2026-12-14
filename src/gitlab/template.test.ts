@@ -123,6 +123,21 @@ function runInputAssignments(
   }
 }
 
+function expectRepeatedSetup(stdout: string, sfw: string, version: string) {
+  const lines = stdout.trim().split(/\r?\n/);
+  // Some shells exit successfully on a readonly assignment before the final command.
+  if (sfw !== "true") {
+    expect(lines).toEqual(["setup", "setup", "finished"]);
+    return;
+  }
+  const [, , first, , , second] = lines;
+  expect(lines).toEqual(["setup", version, first, "setup", version, second, "finished"]);
+  expect(first).not.toBe(second);
+  const jobDir = dirname(dirname(first));
+  expect(dirname(dirname(second))).toBe(jobDir);
+  expect(existsSync(jobDir)).toBe(false);
+}
+
 describe("GitLab native templates", () => {
   it.each(["setup-vp.yml", "setup-vp-windows.yml"])(
     "%s defaults to the package.json release",
@@ -190,7 +205,7 @@ describe("GitLab native templates", () => {
   });
 
   it.skipIf(process.platform === "win32").each(["sh", "bash"])(
-    "keeps sfw on PATH until the GitLab job shell exits (%s)",
+    "supports repeated GitLab setup with and without sfw and cleans up on exit (%s)",
     (shell) => {
       const { jobs } = readTemplate("setup-vp.yml");
       const bootstrap = z.string().parse(jobs[".setup-vp-bootstrap"].before_script[0]);
@@ -199,32 +214,46 @@ describe("GitLab native templates", () => {
 curl() {
   cat > "$8" <<'BOOTSTRAP'
 set -eu
+echo setup
+if [ "$SETUP_VP_SFW" != true ]; then exit 0; fi
 bin="$(mktemp -d "$SETUP_VP_SFW_TEMP_DIR/setup-vp-sfw-XXXXXX")"
 printf '#!/bin/sh\\necho sfw-ready\\n' > "$bin/sfw"
 chmod 755 "$bin/sfw"
 printf 'export PATH="%s:$PATH"\\n' "$bin" > "$SETUP_VP_ENV_FILE"
 BOOTSTRAP
 }
+original_path="$PATH"
+for call in 1 2; do
+  export PATH="$original_path"
 ${bootstrap}
+  if [ "$SETUP_VP_SFW" = true ]; then
+    sfw
+    command -v sfw
+  fi
+done
 cd /
-sfw
+echo finished
 exit "$JOB_STATUS"
 `;
       try {
-        for (const status of [0, 23]) {
+        for (const [sfw, status] of [
+          ["true", 0],
+          ["true", 23],
+          ["false", 0],
+        ] as const) {
           const result = spawnSync(shell, ["-c", script], {
             encoding: "utf8",
             env: {
               ...process.env,
               TMPDIR: root,
-              SETUP_VP_SFW: "true",
+              SETUP_VP_SFW: sfw,
               SETUP_VP_CACHE: "true",
               SETUP_VP_SFW_TEMP_DIR: undefined,
               JOB_STATUS: String(status),
             },
           });
           expect(result.status, result.stderr).toBe(status);
-          expect(result.stdout.trim()).toBe("sfw-ready");
+          expectRepeatedSetup(result.stdout, sfw, "sfw-ready");
           expect(readdirSync(root)).toEqual([]);
         }
       } finally {
@@ -233,9 +262,9 @@ exit "$JOB_STATUS"
     },
   );
 
-  it.skipIf(process.platform !== "win32")(
-    "keeps sfw on PATH until the GitLab PowerShell job exits and removes only its private copy",
-    () => {
+  it.skipIf(process.platform !== "win32").each(["true", "false"])(
+    "supports repeated GitLab PowerShell setup with sfw=%s and cleans up on exit",
+    (sfw) => {
       const { jobs } = readTemplate("setup-vp-windows.yml");
       const bootstrap = z.string().parse(jobs[".setup-vp-bootstrap"].before_script[0]);
       const root = mkdtempSync(join(tmpdir(), "setup-vp-windows-job-"));
@@ -248,16 +277,25 @@ exit "$JOB_STATUS"
           `function Invoke-WebRequest {
   param($Uri, $OutFile, $TimeoutSec)
   Set-Content -LiteralPath $OutFile -Value @'
-$bin = Join-Path $env:SETUP_VP_SFW_TEMP_DIR 'setup-vp-sfw-test'
+Write-Output 'setup'
+if ($env:SETUP_VP_SFW -ne 'true') { return }
+$bin = Join-Path $env:SETUP_VP_SFW_TEMP_DIR ("setup-vp-sfw-" + [guid]::NewGuid())
 New-Item -ItemType Directory -Path $bin | Out-Null
 Copy-Item -LiteralPath $env:SETUP_VP_TEST_NODE -Destination (Join-Path $bin 'sfw.exe')
-Set-Content -LiteralPath $env:SETUP_VP_ENV_FILE -Value '$env:PATH = "$env:SETUP_VP_SFW_TEMP_DIR\\setup-vp-sfw-test;$env:PATH"'
+Set-Content -LiteralPath $env:SETUP_VP_ENV_FILE -Value ('$env:PATH = "' + $bin + ';$env:PATH"')
 '@
 }
+$originalPath = $env:PATH
+foreach ($call in 1, 2) {
+  $env:PATH = $originalPath
 ${bootstrap}
+  if ($env:SETUP_VP_SFW -eq 'true') {
+    sfw.exe --version
+    Write-Output (Get-Command sfw.exe).Source
+  }
+}
 $env:SETUP_VP_SFW_TEMP_DIR = $env:SETUP_VP_SFW_CACHE_DIR
-sfw.exe --version
-Write-Output (Get-Command sfw.exe).Source
+Write-Output 'finished'
 `,
         );
         const result = spawnSync(
@@ -271,17 +309,14 @@ Write-Output (Get-Command sfw.exe).Source
               TMP: root,
               TEMP: root,
               SETUP_VP_TEST_NODE: process.execPath,
-              SETUP_VP_SFW: "true",
+              SETUP_VP_SFW: sfw,
               SETUP_VP_SFW_CACHE_DIR: cache,
               SETUP_VP_SFW_TEMP_DIR: cache,
             },
           },
         );
         expect(result.status, result.stderr).toBe(0);
-        const [output, executable] = result.stdout.trim().split(/\r?\n/);
-        expect(output).toBe(process.version);
-        expect(executable).toContain("setup-vp-sfw-test");
-        expect(existsSync(dirname(dirname(executable)))).toBe(false);
+        expectRepeatedSetup(result.stdout, sfw, process.version);
         expect(existsSync(cache)).toBe(true);
       } finally {
         rmSync(root, { recursive: true, force: true });
