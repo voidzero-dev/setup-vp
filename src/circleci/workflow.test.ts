@@ -309,6 +309,22 @@ describe("CircleCI E2E trigger", () => {
     expect(result.status).not.toBe(0);
     expect(result.outputs).toEqual({});
   });
+
+  it("prints the response body after an HTTP error", () => {
+    const result = triggerPipeline({ MOCK_CURL_STATUS: "22" });
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain("CircleCI did not accept the pipeline request.");
+    expect(result.stdout).toContain('{"error":{"title":"Not Found"}}');
+    expect(result.stdout).not.toContain("secret-token");
+  });
+
+  it("limits the time of each request", () => {
+    const requests = steps.flatMap((step) => step.run.match(/curl [^\n]*/g) ?? []);
+    expect(requests).toHaveLength(4);
+    for (const request of requests) {
+      expect(request).toContain("--max-time");
+    }
+  });
 });
 
 function isLockFileStep(step: unknown, suite: string): boolean {

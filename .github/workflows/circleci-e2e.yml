@@ -124,12 +124,17 @@ jobs:
             }
           }')"
           # Without filter[project_id], the request returns 404 for a GitHub App project.
-          response="$(curl --silent --show-error --fail-with-body \
+          if ! response="$(curl --silent --show-error --fail-with-body --max-time 60 \
             --request POST \
             --header "Authorization: Bearer $CIRCLECI_TRIGGER_TOKEN" \
             --header "Content-Type: application/json" \
             --data "$body" \
-            "https://circleci.com/api/v3/runs?filter%5Bproject_id%5D=${CIRCLECI_PROJECT_ID}")"
+            "https://circleci.com/api/v3/runs?filter%5Bproject_id%5D=${CIRCLECI_PROJECT_ID}")"; then
+            # The response body has the reason, for example a wrong project ID or token.
+            echo "::error::CircleCI did not accept the pipeline request."
+            printf '%s\n' "$response"
+            exit 1
+          fi
 
           pipeline_id="$(jq -er '.data.id' <<< "$response")"
           echo "Triggered CircleCI pipeline: $pipeline_id"
@@ -157,8 +162,8 @@ jobs:
           workflows='{"items":[]}'
 
           while [ "$SECONDS" -lt "$deadline" ]; do
-            if pipeline="$(curl --silent --show-error --fail --retry 3 --retry-delay 2 "$api_url")" &&
-              workflows="$(curl --silent --show-error --fail --retry 3 --retry-delay 2 "$api_url/workflow")"; then
+            if pipeline="$(curl --silent --show-error --fail --max-time 30 --retry 3 --retry-delay 2 "$api_url")" &&
+              workflows="$(curl --silent --show-error --fail --max-time 30 --retry 3 --retry-delay 2 "$api_url/workflow")"; then
               # A pipeline with a config error has the state "errored" and no workflow.
               status="$(jq -r --argjson pipeline "$pipeline" '
                 [.items[].status] as $statuses |
@@ -197,7 +202,7 @@ jobs:
           echo "CircleCI pipeline did not pass: $CIRCLECI_PIPELINE_ID"
           jq -r '.errors[]? | "\(.type)\t\(.message)"' <<< "$pipeline"
           for workflow_id in $(jq -r '.items[].id' <<< "$workflows"); do
-            if jobs="$(curl --silent --show-error --fail --retry 3 --retry-delay 2 \
+            if jobs="$(curl --silent --show-error --fail --max-time 30 --retry 3 --retry-delay 2 \
               "https://circleci.com/api/v2/workflow/${workflow_id}/job")"; then
               jq -r '.items | sort_by(.name)[] | "\(.status)\t\(.name)\t\(.job_number // "")"' <<< "$jobs"
             fi
