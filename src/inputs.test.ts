@@ -1,5 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vite-plus/test";
 import { getInput, getBooleanInput } from "@actions/core";
+import { readFileSync } from "node:fs";
+import { parse as parseYaml } from "yaml";
+import { stringField } from "./ci/object.js";
 import { getInputs } from "./inputs.js";
 
 // Mock @actions/core
@@ -43,24 +46,28 @@ describe("getInputs", () => {
     vi.resetAllMocks();
   });
 
-  it("should return default values when no inputs provided", () => {
-    vi.mocked(getInput).mockReturnValue("");
-    vi.mocked(getBooleanInput).mockReturnValue(false);
+  it("uses the defaults GitHub Actions supplies from action.yml", () => {
+    const actionFile = new URL("../action.yml", import.meta.url);
+    const action: unknown = parseYaml(readFileSync(actionFile, "utf8"));
+    function defaultValue(name: string): string {
+      return stringField(action, "inputs", name, "default") ?? "";
+    }
+    vi.mocked(getInput).mockImplementation(defaultValue);
+    vi.mocked(getBooleanInput).mockImplementation((name) => defaultValue(name) === "true");
 
-    const inputs = getInputs();
-
-    expect(inputs).toEqual({
+    expect(getInputs()).toEqual({
       version: "",
       packageManager: undefined,
       versionFile: undefined,
       nodeVersion: undefined,
       nodeVersionFile: undefined,
       workingDirectory: undefined,
-      runInstall: [],
+      runInstall: [{}],
       sfw: false,
       cache: false,
       cacheToolchain: false,
-      cacheSave: false,
+      cacheSave: true,
+      cachePrune: true,
       cacheDependencyPath: undefined,
     });
   });
@@ -181,6 +188,15 @@ describe("getInputs", () => {
     const inputs = getInputs();
 
     expect(inputs.cacheSave).toBe(true);
+  });
+
+  it("allows cache-prune to be disabled independently of cache saving", () => {
+    vi.mocked(getInput).mockReturnValue("");
+    vi.mocked(getBooleanInput).mockImplementation(
+      (name) => name === "cache" || name === "cache-save",
+    );
+
+    expect(getInputs()).toMatchObject({ cache: true, cachePrune: false, cacheSave: true });
   });
 
   it("should parse sfw input", () => {

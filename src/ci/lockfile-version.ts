@@ -250,7 +250,7 @@ interface YamlDocumentSource {
 // and the project lockfile last; older lockfiles have a single document. Returns
 // the last document's value and source text, or an undefined value when the
 // input is empty or that document does not parse.
-function lastYamlDocument(content: string): YamlDocumentSource {
+export function lastYamlDocument(content: string): YamlDocumentSource {
   const doc = parseAllDocuments(content).at(-1);
   if (!doc || doc.errors.length > 0) {
     return { value: undefined, text: "" };

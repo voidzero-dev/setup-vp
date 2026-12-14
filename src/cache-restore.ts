@@ -3,9 +3,17 @@ import { hashFiles } from "@actions/glob";
 import { warning, info, debug, saveState, setOutput } from "@actions/core";
 import { arch, platform } from "node:os";
 import { dirname } from "node:path";
-import type { Inputs } from "./types.js";
-import { State, Outputs } from "./types.js";
+import type { Inputs, RunInstall } from "./types.js";
+import { LockFileType, State, Outputs } from "./types.js";
 import { detectLockFile, getCacheDirectories, getConfiguredProjectDir } from "./utils.js";
+
+const PNPM_FILTER_RE = /^(?:--filter(?:-prod)?(?:=|$)|-F)/;
+
+// A filtered install can leave a previous full install's workspace state in place.
+// Include flags passed through to pnpm after `--`.
+function isFilteredInstall({ args }: RunInstall): boolean {
+  return args?.some((arg) => PNPM_FILTER_RE.test(arg)) ?? false;
+}
 
 export async function restoreCache(inputs: Inputs): Promise<void> {
   const projectDir = getConfiguredProjectDir(inputs);
@@ -58,15 +66,19 @@ export async function restoreCache(inputs: Inputs): Promise<void> {
 
   saveState(State.CachePrimaryKey, primaryKey);
 
-  // Attempt to restore cache
   const matchedKey = await restoreCacheAction(cachePaths, primaryKey, restoreKeys);
-
-  if (matchedKey) {
-    info(`Cache restored from key: ${matchedKey}`);
-    saveState(State.CacheMatchedKey, matchedKey);
-    setOutput(Outputs.CacheHit, true);
-  } else {
+  if (!matchedKey) {
     info("Cache not found");
     setOutput(Outputs.CacheHit, false);
+    return;
   }
+
+  info(`Cache restored from key: ${matchedKey}`);
+  saveState(State.CacheMatchedKey, matchedKey);
+  const pnpmFallback = matchedKey !== primaryKey && lockFile.type === LockFileType.Pnpm;
+  if (pnpmFallback && inputs.cachePrune !== false && !inputs.runInstall.some(isFilteredInstall)) {
+    saveState(State.PnpmPruneLockFile, lockFile.path);
+    saveState(State.PnpmPruneLockHash, fileHash);
+  }
+  setOutput(Outputs.CacheHit, true);
 }

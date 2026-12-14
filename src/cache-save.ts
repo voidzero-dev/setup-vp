@@ -1,6 +1,7 @@
 import { z } from "zod/mini";
 import { saveCache as saveCacheAction } from "@actions/cache";
 import { getState, info, warning } from "@actions/core";
+import { prunePnpmStore } from "./cache-prune.js";
 import { State } from "./types.js";
 
 export async function saveCache(): Promise<void> {
@@ -30,6 +31,15 @@ export async function saveCache(): Promise<void> {
     if (!cachePaths.length) {
       info("Empty cache paths. Skipping cache save.");
       return;
+    }
+
+    const lockFile = getState(State.PnpmPruneLockFile);
+    if (lockFile && cachePaths.length === 1) {
+      await prunePnpmStore({
+        store: cachePaths[0],
+        lockFile,
+        lockHash: getState(State.PnpmPruneLockHash),
+      });
     }
 
     const cacheId = await saveCacheAction(cachePaths, primaryKey);
