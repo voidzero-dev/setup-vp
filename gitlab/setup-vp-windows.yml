@@ -63,11 +63,24 @@ spec:
         Set-Content -LiteralPath $envFile -Value '' -Encoding UTF8
         $env:SETUP_VP_ENV_FILE = $envFile
         $env:SETUP_VP_ENV_FORMAT = 'powershell'
+        if ($env:SETUP_VP_SFW -eq 'true') {
+          # Register cleanup only once, even when the job calls setup again.
+          if (-not (Get-Variable -Name SetupVpSfwRoot -Scope Global -ErrorAction SilentlyContinue)) {
+            $sfwRoot = Join-Path ([IO.Path]::GetTempPath()) ("setup-vp-sfw-job-" + [guid]::NewGuid())
+            New-Item -ItemType Directory -Path $sfwRoot | Out-Null
+            New-Variable -Scope Global -Name SetupVpSfwRoot -Option Constant -Value $sfwRoot
+            Register-EngineEvent -SourceIdentifier PowerShell.Exiting -SupportEvent -Action {
+              [IO.Directory]::Delete($global:SetupVpSfwRoot, $true)
+            }
+          }
+          $env:SETUP_VP_SFW_TEMP_DIR = $global:SetupVpSfwRoot
+        }
         $url = "https://raw.githubusercontent.com/voidzero-dev/setup-vp/$env:SETUP_VP_SETUP_REF/gitlab/bootstrap.ps1"
         Invoke-WebRequest -Uri $url -OutFile $bootstrap -TimeoutSec 60
         & $bootstrap
         . $envFile
       } finally {
+        Remove-Item Env:SETUP_VP_SFW_TEMP_DIR -ErrorAction SilentlyContinue
         Remove-Item Env:SETUP_VP_ENV_FILE -ErrorAction SilentlyContinue
         Remove-Item -LiteralPath $bootstrap, $envFile -Force -ErrorAction SilentlyContinue
       }
