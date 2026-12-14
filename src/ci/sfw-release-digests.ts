@@ -15,11 +15,9 @@ const sfwReleaseDigests = {
   },
 } as const;
 
-export type SfwAsset = keyof (typeof sfwReleaseDigests)[keyof typeof sfwReleaseDigests];
+type SfwVersion = keyof typeof sfwReleaseDigests;
+export type SfwAsset = keyof (typeof sfwReleaseDigests)[SfwVersion];
 
-export function getSfwAssetDigest(
-  version: keyof typeof sfwReleaseDigests,
-  asset: SfwAsset,
-): string {
+export function getSfwAssetDigest(version: SfwVersion, asset: SfwAsset): string {
   return sfwReleaseDigests[version][asset];
 }

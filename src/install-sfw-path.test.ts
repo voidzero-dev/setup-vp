@@ -39,12 +39,10 @@ vi.mock(import("@actions/exec"), async (importOriginal) => ({
   exec: vi.fn(),
 }));
 
-const fixtureScript = vi.hoisted(
-  () => '#!/bin/sh\nprintf "%s\\n" "$0" "$@" > "$SETUP_VP_EXECUTION_MARKER"\n',
-);
+const fixtureScript = '#!/bin/sh\nprintf "%s\\n" "$0" "$@" > "$SETUP_VP_EXECUTION_MARKER"\n';
 vi.mock("./ci/sfw-release-digests.js", () => ({
   getSfwAssetDigest: () => {
-    const binary = process.platform === "win32" ? readFileSync(process.execPath) : fixtureScript;
+    const binary = isWindows() ? readFileSync(process.execPath) : fixtureScript;
     return createHash("sha256").update(binary).digest("hex");
   },
 }));
@@ -72,9 +70,7 @@ function writeExecutable(file: string): void {
   if (isWindows()) {
     copyFileSync(process.execPath, file);
   } else {
-    writeFileSync(file, fixtureScript, {
-      mode: 0o755,
-    });
+    writeFileSync(file, fixtureScript, { mode: 0o755 });
   }
 }
 

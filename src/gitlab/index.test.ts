@@ -1,19 +1,19 @@
 import { createHash } from "node:crypto";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import path from "node:path";
 import {
-  mkdtempSync,
+  existsSync,
   mkdirSync,
-  writeFileSync,
+  mkdtempSync,
   readFileSync,
   realpathSync,
   rmSync,
-  existsSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import { installVitePlus } from "../ci/install-viteplus.js";
 import { setupSfw } from "../ci/install-sfw.js";
+import { installVitePlus } from "../ci/install-viteplus.js";
 import { commandPath, getCommandOutput, run, runWithOutput } from "../ci/process.js";
 import { applyEnvironmentModes, isEntrypoint, main } from "./index.js";
 
@@ -332,16 +332,18 @@ describe("GitLab setup parity", () => {
 
   it.each(["true", "false", ""])(
     "uses persistent sfw storage only when GitLab caching is enabled (%s)",
-    async (cacheEnabled) => {
+    async (cacheInput) => {
       const root = fixture();
-      vi.stubEnv("SETUP_VP_CACHE", cacheEnabled);
-      vi.stubEnv("SETUP_VP_SFW", "true");
-      vi.stubEnv("SETUP_VP_RUN_INSTALL", "true");
-      // A reused runner can still have the path from a previous cached job.
-      vi.stubEnv("SETUP_VP_SFW_CACHE_DIR", path.join(root, ".setup-vp-cache", "sfw"));
+      const cacheRoot = path.join(root, ".setup-vp-cache");
+      const sfwCache = path.join(cacheRoot, "sfw");
       const jobTemp = path.join(root, "job temp");
       mkdirSync(jobTemp);
+      vi.stubEnv("SETUP_VP_CACHE", cacheInput);
+      vi.stubEnv("SETUP_VP_SFW", "true");
+      vi.stubEnv("SETUP_VP_RUN_INSTALL", "true");
       vi.stubEnv("SETUP_VP_SFW_TEMP_DIR", jobTemp);
+      // A reused runner can still have the path from a previous cached job.
+      vi.stubEnv("SETUP_VP_SFW_CACHE_DIR", sfwCache);
       const download = vi.fn(async (_url: string, file: string) => {
         writeFileSync(file, "sfw binary");
       });
@@ -359,16 +361,13 @@ describe("GitLab setup parity", () => {
       await main();
 
       expect(download).toHaveBeenCalledOnce();
-      const executable = download.mock.calls[0][1];
-      expect(path.dirname(path.dirname(executable))).toBe(jobTemp);
-      expect(readFileSync(path.join(root, "shell.env"), "utf8")).toContain(
-        path.dirname(executable),
-      );
-      expect(existsSync(path.join(root, ".setup-vp-cache"))).toBe(cacheEnabled === "true");
-      const cacheDir = process.env.SETUP_VP_SFW_CACHE_DIR;
-      expect(cacheDir).toBe(
-        cacheEnabled === "true" ? path.join(root, ".setup-vp-cache", "sfw") : undefined,
-      );
+      const binDir = path.dirname(download.mock.calls[0][1]);
+      expect(path.dirname(binDir)).toBe(jobTemp);
+      expect(readFileSync(path.join(root, "shell.env"), "utf8")).toContain(binDir);
+
+      const cacheEnabled = cacheInput === "true";
+      expect(existsSync(cacheRoot)).toBe(cacheEnabled);
+      expect(process.env.SETUP_VP_SFW_CACHE_DIR).toBe(cacheEnabled ? sfwCache : undefined);
     },
   );
 

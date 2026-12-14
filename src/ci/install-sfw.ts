@@ -1,12 +1,11 @@
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream, existsSync } from "node:fs";
 import { chmod, copyFile, lstat, mkdir, mkdtemp, rename, rm } from "node:fs/promises";
-import { spawnSync } from "node:child_process";
 import type { get as httpGet } from "node:http";
 import { tmpdir } from "node:os";
-import { finished } from "node:stream/promises";
-import { setTimeout as sleep } from "node:timers/promises";
 import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { isFileNotFound } from "./fs.js";
 import { isWindows } from "./platform.js";
 import { commandPath } from "./process.js";
@@ -20,6 +19,7 @@ import type { ExportVariable, InstallCommand, LogFn, RunInstallEntry } from "./t
 export const SFW_VERSION = "v1.15.4";
 export const SFW_RELEASE_BASE = `https://github.com/SocketDev/sfw-free/releases/download/${SFW_VERSION}`;
 const DOWNLOAD_TIMEOUT_MS = 60_000;
+const DOWNLOAD_ATTEMPTS = 2;
 type DownloadClient = typeof httpGet;
 
 export function isMuslLinux(): boolean {
@@ -44,30 +44,21 @@ export function getSfwAssetName(
   arch: string,
   isMusl: boolean,
 ): SfwAsset {
-  if (platform === "darwin") {
-    if (arch === "arm64") {
-      return "sfw-free-macos-arm64";
+  if (arch === "arm64" || arch === "x64") {
+    const cpu = arch === "x64" ? "x86_64" : arch;
+    if (platform === "darwin") {
+      return `sfw-free-macos-${cpu}`;
     }
-    if (arch === "x64") {
-      return "sfw-free-macos-x86_64";
+    if (platform === "linux") {
+      return `sfw-free-${isMusl ? "musl-linux" : "linux"}-${cpu}`;
     }
-  } else if (platform === "linux") {
-    if (arch === "arm64") {
-      return isMusl ? "sfw-free-musl-linux-arm64" : "sfw-free-linux-arm64";
-    }
-    if (arch === "x64") {
-      return isMusl ? "sfw-free-musl-linux-x86_64" : "sfw-free-linux-x86_64";
-    }
-  } else if (isWindows(platform)) {
-    if (arch === "arm64") {
-      return "sfw-free-windows-arm64.exe";
-    }
-    if (arch === "x64") {
-      return "sfw-free-windows-x86_64.exe";
+    if (isWindows(platform)) {
+      return `sfw-free-windows-${cpu}.exe`;
     }
   }
 
-  const libcSuffix = platform === "linux" ? ` (${isMusl ? "musl" : "glibc"})` : "";
+  const libc = isMusl ? "musl" : "glibc";
+  const libcSuffix = platform === "linux" ? ` (${libc})` : "";
   throw new Error(`Unsupported platform/arch for sfw: ${platform}/${arch}${libcSuffix}`);
 }
 
@@ -176,11 +167,10 @@ export function downloadFile(
 
 async function hasDigest(file: string, expected: string): Promise<boolean> {
   const hash = createHash("sha256");
-  const stream = createReadStream(file);
-  stream.on("data", (chunk) => {
+  const chunks: AsyncIterable<Buffer> = createReadStream(file);
+  for await (const chunk of chunks) {
     hash.update(chunk);
-  });
-  await finished(stream, { cleanup: true });
+  }
   return hash.digest("hex") === expected;
 }
 
@@ -214,7 +204,7 @@ async function downloadVerifiedBinary(
   digest: string,
 ): Promise<void> {
   const url = `${SFW_RELEASE_BASE}/${asset}`;
-  for (let round = 1; ; round += 1) {
+  for (let attempt = 1; attempt <= DOWNLOAD_ATTEMPTS; attempt += 1) {
     try {
       await rm(executable, { force: true });
       console.log(`setup-vp: installing sfw ${SFW_VERSION} from ${url}`);
@@ -224,7 +214,7 @@ async function downloadVerifiedBinary(
       }
       return;
     } catch (error) {
-      if (round === 2) {
+      if (attempt === DOWNLOAD_ATTEMPTS) {
         throw error;
       }
       await sleep(2000);
@@ -240,27 +230,26 @@ async function prepareCacheDirectory(directory: string): Promise<void> {
     await prepareCacheDirectory(parent);
   }
 
-  const entry = await lstat(directory).catch((error: unknown) => {
+  const entry = await lstat(directory).catch(async (error: unknown) => {
     if (!isFileNotFound(error)) {
       throw error;
     }
-    return undefined;
-  });
-  if (!entry) {
     await mkdir(directory, { recursive: true });
-  }
-  if (!(entry ?? (await lstat(directory))).isDirectory()) {
+    return lstat(directory);
+  });
+  if (!entry.isDirectory()) {
     throw new Error("The sfw cache path contains a link or a non-directory entry.");
   }
 }
 
-async function saveCachedBinary(file: string, directory: string): Promise<void> {
+async function saveCachedBinary(executable: string, cachedFile: string): Promise<void> {
+  const directory = path.dirname(cachedFile);
   await prepareCacheDirectory(directory);
   const staging = await mkdtemp(path.join(directory, ".setup-vp-"));
   try {
-    const stagedFile = path.join(staging, path.basename(file));
-    await copyFile(file, stagedFile);
-    await rename(stagedFile, path.join(directory, path.basename(file)));
+    const stagedFile = path.join(staging, path.basename(cachedFile));
+    await copyFile(executable, stagedFile);
+    await rename(stagedFile, cachedFile);
   } finally {
     await rm(staging, { recursive: true, force: true });
   }
@@ -268,30 +257,33 @@ async function saveCachedBinary(file: string, directory: string): Promise<void> 
 
 async function prepareVerifiedSfw(
   asset: SfwAsset,
-  name: string,
-  cacheDirectory: string | undefined,
-  tempDirectory: string,
-  download: typeof downloadFile,
-  warn: LogFn,
+  options: {
+    name: string;
+    cacheDirectory?: string;
+    tempDirectory: string;
+    download: typeof downloadFile;
+    warn: LogFn;
+  },
 ): Promise<string> {
+  const { name, cacheDirectory, tempDirectory, download, warn } = options;
   const digest = getSfwAssetDigest(SFW_VERSION, asset);
   if (!digest) {
     throw new Error(`Missing SHA-256 digest for sfw ${SFW_VERSION} ${asset}`);
   }
-  const cache = cacheDirectory && path.resolve(cacheDirectory, SFW_VERSION, asset);
+  const cachedFile = cacheDirectory && path.resolve(cacheDirectory, SFW_VERSION, asset, name);
   // Execute only a verified copy in private staging. The cache can live in the checkout.
   const sfwDir = await mkdtemp(path.resolve(tempDirectory, "setup-vp-sfw-"));
   const sfwBin = path.join(sfwDir, name);
 
   try {
-    const hit = cache && (await restoreCachedBinary(path.join(cache, name), sfwBin, digest, warn));
-    if (!hit) {
+    const cacheHit = cachedFile && (await restoreCachedBinary(cachedFile, sfwBin, digest, warn));
+    if (!cacheHit) {
       await downloadVerifiedBinary(download, asset, sfwBin, digest);
     }
     // Older releases execute the cached file directly. Preserve its execute bits when copying.
     await chmod(sfwBin, 0o755);
-    if (cache && !hit) {
-      await saveCachedBinary(sfwBin, cache).catch((error: unknown) => {
+    if (cachedFile && !cacheHit) {
+      await saveCachedBinary(sfwBin, cachedFile).catch((error: unknown) => {
         warn(`setup-vp: could not save verified sfw ${SFW_VERSION}: ${String(error)}`);
       });
     }
@@ -318,16 +310,13 @@ export async function setupSfw(
     tempDirectory?: string;
   } = {},
 ): Promise<InstallCommand> {
-  const env = options.env ?? process.env;
-  const sfwEnabled = options.sfwEnabled ?? env.SETUP_VP_SFW === "true";
-  const platform = options.platform ?? process.platform;
-  const arch = options.arch ?? process.arch;
-  const isMusl = options.isMusl ?? isMuslLinux();
-  const download = options.download ?? downloadFile;
-  const warn = options.logWarning ?? console.warn;
-
-  const effectiveSfw = resolveSfwEnabled(sfwEnabled, options.vitePlusVersion ?? "", warn);
-  if (!effectiveSfw) {
+  const {
+    env = process.env,
+    sfwEnabled = env.SETUP_VP_SFW === "true",
+    vitePlusVersion = "",
+    logWarning: warn = console.warn,
+  } = options;
+  if (!resolveSfwEnabled(sfwEnabled, vitePlusVersion, warn)) {
     return { executable: "vp", sfw: false };
   }
 
@@ -344,6 +333,7 @@ export async function setupSfw(
     return { executable: existing, sfw: true };
   }
 
+  const { platform = process.platform, arch = process.arch, isMusl = isMuslLinux() } = options;
   let asset: SfwAsset;
   try {
     asset = getSfwAssetName(platform, arch, isMusl);
@@ -354,15 +344,15 @@ export async function setupSfw(
     return { executable: "vp", sfw: false };
   }
 
-  const sfwBin = await prepareVerifiedSfw(
-    asset,
-    isWindows(platform) ? "sfw.exe" : "sfw",
-    options.cacheDirectory || env.SETUP_VP_SFW_CACHE_DIR,
-    options.tempDirectory || tmpdir(),
-    download,
+  const windows = isWindows(platform);
+  const sfwBin = await prepareVerifiedSfw(asset, {
+    name: windows ? "sfw.exe" : "sfw",
+    cacheDirectory: options.cacheDirectory || env.SETUP_VP_SFW_CACHE_DIR,
+    tempDirectory: options.tempDirectory || tmpdir(),
+    download: options.download ?? downloadFile,
     warn,
-  );
-  const pathSeparator = isWindows(platform) ? ";" : ":";
+  });
+  const pathSeparator = windows ? ";" : ":";
   env.PATH = `${path.dirname(sfwBin)}${pathSeparator}${env.PATH || ""}`;
   options.exportVariable?.("PATH", env.PATH);
   return { executable: sfwBin, sfw: true };
