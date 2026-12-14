@@ -58,9 +58,13 @@ function runScript(file: string, shell: Shell, setupRef: string | undefined) {
   const download = join(directory, "download");
   const executed = join(directory, "executed");
   const isTemplate = file.endsWith(".yml");
-  const source = isTemplate
-    ? readTemplate(file)[1].toJSON()[".setup-vp-bootstrap"].before_script[0]
-    : readSource(file);
+  const isCircleci = file.startsWith("circleci/");
+  let source = readSource(file);
+  if (isTemplate) {
+    source = isCircleci
+      ? readTemplate(file)[0].toJSON().commands.setup.steps[0].run.command
+      : readTemplate(file)[1].toJSON()[".setup-vp-bootstrap"].before_script[0];
+  }
   const payload = isTemplate
     ? shell === "powershell"
       ? '[IO.File]::WriteAllText($env:SETUP_VP_TEST_EXECUTED, "executed")'
@@ -89,6 +93,20 @@ wget() {
   const payloadPath = join(directory, "payload");
   writeFileSync(scriptPath, prelude + source);
   writeFileSync(payloadPath, payload);
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    TMPDIR: directory,
+    AGENT_TEMPDIRECTORY: directory,
+    SETUP_VP_SETUP_REF: setupRef,
+    SETUP_VP_RUNTIME_OUT: join(directory, "dist", "azure", "index.mjs"),
+    SETUP_VP_TEST_DOWNLOAD: download,
+    SETUP_VP_TEST_EXECUTED: executed,
+    SETUP_VP_TEST_PAYLOAD: payloadPath,
+  };
+  if (isCircleci) {
+    // circleci/bootstrap.sh stops when CircleCI did not set BASH_ENV.
+    env.BASH_ENV = join(directory, "bash-env");
+  }
   try {
     const result = spawnSync(
       shell === "powershell" ? "powershell.exe" : shell,
@@ -98,16 +116,7 @@ wget() {
       {
         encoding: "utf8",
         timeout: 10_000,
-        env: {
-          ...process.env,
-          TMPDIR: directory,
-          AGENT_TEMPDIRECTORY: directory,
-          SETUP_VP_SETUP_REF: setupRef,
-          SETUP_VP_RUNTIME_OUT: join(directory, "dist", "azure", "index.mjs"),
-          SETUP_VP_TEST_DOWNLOAD: download,
-          SETUP_VP_TEST_EXECUTED: executed,
-          SETUP_VP_TEST_PAYLOAD: payloadPath,
-        },
+        env,
       },
     );
     expect(result.error).toBeUndefined();
@@ -138,6 +147,9 @@ describe("setup-ref download boundaries", () => {
     ["gitlab/bootstrap.ps1", "powershell", "dist/gitlab/index.mjs"],
     ["azure/bootstrap.sh", "bash", "dist/azure/index.mjs"],
     ["azure/bootstrap.ps1", "powershell", "dist/azure/index.mjs"],
+    ["circleci/setup-vp.yml", "sh", "circleci/bootstrap.sh"],
+    ["circleci/setup-vp.yml", "bash", "circleci/bootstrap.sh"],
+    ["circleci/bootstrap.sh", "bash", "dist/circleci/index.mjs"],
   ];
   for (const [file, shell, downloadPath] of targets) {
     // Exercise the same native shells as each CI runner. Windows coverage runs
@@ -145,7 +157,9 @@ describe("setup-ref download boundaries", () => {
     describe.skipIf((shell === "powershell") !== (process.platform === "win32"))(
       `${file} (${shell})`,
       () => {
-        it.each([...safeRefs, "", undefined])("downloads and executes safe ref %j", (setupRef) => {
+        // The CircleCI orb always sets setup-ref from its parameter, so it has no fallback.
+        const defaultRefs = file === "circleci/setup-vp.yml" ? [] : ["", undefined];
+        it.each([...safeRefs, ...defaultRefs])("downloads and executes safe ref %j", (setupRef) => {
           const result = runScript(file, shell, setupRef);
           expect(result.status, result.stderr).toBe(0);
           expect(result.download).toBe(
