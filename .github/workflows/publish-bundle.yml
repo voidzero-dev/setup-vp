@@ -114,8 +114,8 @@ jobs:
               return;
             }
 
-            const files = ['index.mjs', 'gitlab/index.mjs', 'azure/index.mjs'];
-            const directories = ['', 'gitlab', 'azure'];
+            const files = ['index.mjs', 'gitlab/index.mjs', 'azure/index.mjs', 'circleci/index.mjs'];
+            const directories = ['', 'gitlab', 'azure', 'circleci'];
             const root = path.join(process.env.RUNNER_TEMP, 'rebuilt-bundles');
             // Reject unexpected paths, symlinks, and non-regular files before reading data.
             for (const directory of directories) {

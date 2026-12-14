@@ -1,8 +1,27 @@
+import { realpathSync } from "node:fs";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
+function realPath(file: string): string {
+  try {
+    return realpathSync(file);
+  } catch {
+    return path.resolve(file);
+  }
+}
+
+/**
+ * Node resolves symlinks in import.meta.url but not in process.argv[1]. On macOS, the
+ * temporary directory is under the /var symlink, so compare the real paths.
+ */
 export function matchesEntrypoint(argvPath: string | undefined, moduleUrl: string): boolean {
-  return Boolean(argvPath && moduleUrl === pathToFileURL(path.resolve(argvPath)).href);
+  if (!argvPath) {
+    return false;
+  }
+  if (moduleUrl === pathToFileURL(path.resolve(argvPath)).href) {
+    return true;
+  }
+  return moduleUrl.startsWith("file:") && realPath(argvPath) === realPath(fileURLToPath(moduleUrl));
 }
 
 export function fail(error: unknown): never {

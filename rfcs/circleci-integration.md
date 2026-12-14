@@ -72,13 +72,13 @@ The `setup` command has two runtime phases with native cache steps between them.
 ```text
 run: setup-vp prepare        install Vite+, select Node.js, auth, write cache key files
 restore_cache                (when cache) restore .setup-vp-cache/
-run: setup-vp finalize       restore snapshot, sfw, vp install, save snapshot, outputs
-save_cache                   (when cache and cache-save) save .setup-vp-cache/
+run: setup-vp finalize       restore snapshot, sfw, vp install, save snapshot after an install, outputs
+save_cache                   (when cache and cache-save) save .setup-vp-cache/ if it exists
 ```
 
 ![setup-vp CircleCI orb runtime flow](./assets/circleci-runtime-flow.svg)
 
-`when` and `unless` conditions use parameter values at compile time only ([reusing config](https://circleci.com/docs/reference/reusing-config/)). The `cache` and `cache-save` booleans control the cache steps. Runtime state (for example, "no lockfile") cannot remove a cache step; see [Cache Design](#cache-design).
+`when` and `unless` conditions use parameter values at compile time only ([reusing config](https://circleci.com/docs/reference/reusing-config/)). The `cache` and `cache-save` booleans control the cache steps. Runtime state (for example, "no lockfile") cannot remove a cache step. But `save_cache` skips a path that does not exist, so the runtime can prevent a save; see [Cache Design](#cache-design).
 
 ### Parameter Handling
 
@@ -94,6 +94,12 @@ The runtime appends `export NAME='value'` lines to `$BASH_ENV` through the share
 
 ```sh
 case ":${PATH}:" in *:'/home/circleci/.local/share/vite-plus/bin':*) ;; *) export PATH='/home/circleci/.local/share/vite-plus/bin':"${PATH}" ;; esac
+```
+
+`NODE_AUTH_TOKEN` is the second exception, for the same reason. A plain export of the placeholder replaces a real token that a later command sets for a nested Bash script. The runtime writes the placeholder through `exportShellEnvDefault` in the same file. The line exports the placeholder only when the variable is empty:
+
+```sh
+if [ -z "${NODE_AUTH_TOKEN:-}" ]; then export NODE_AUTH_TOKEN='<placeholder>'; fi
 ```
 
 `$BASH_ENV` is executable shell. It is the CircleCI equivalent of the Azure `##vso[` sink that [#214](https://github.com/voidzero-dev/setup-vp/pull/214) hardens. Values such as versions come from project files. Each value must go through `shellQuote`; raw appends are not permitted. `exportShellEnv` is in `src/ci/` so that GitLab and CircleCI share one tested implementation.
@@ -150,6 +156,8 @@ Cache keys are immutable. A save with an existing key is ignored, and a restore 
 
 When no lockfile or cache directory exists, prepare writes a `disabled` marker to both files, and finalize leaves `.setup-vp-cache/` empty. The save step then stores one small entry for that key. This is the cost of compile-time cache steps.
 
+When `run-install` gives no install entries (for example `"false"`, `"null"`, or `"[]"`), setup only restores. Finalize restores the snapshot and does not save it. Finalize then deletes `.setup-vp-cache/`, so `save_cache` skips the save and writes no key. The reason is the step order. An install step of the user runs after `save_cache`. The saved store would therefore not have the new packages. The key is immutable, so a later install could not replace that cache. The next job would get an exact hit and report `SETUP_VP_CACHE_HIT=true`. The runtime makes this decision, and the orb has no `when` condition for it. An `equal` condition matches only the literal `"false"`.
+
 v1 caches dependencies only. The toolchain cache (`~/.vite-plus`, managed Node.js, and the package manager) is available only in the GitHub Action (#207, #209); GitLab and Azure do not have it. A CircleCI-only toolchain cache would make the portable integrations differ, and it would need a third phase (resolve, restore, install). Add it to all portable integrations in one later change.
 
 ## Testing
@@ -166,6 +174,13 @@ From #227, plus items that the CircleCI docs do not answer:
 
 - [x] **Install.** A Linux Docker job (`cimg/node:24.11`) and a macOS job (Xcode 27.2 image, `m4pro.medium`) install Vite+ with the orb and `setup-ref` pinned to 5ede423. A later step finds `vp` on `PATH` and reads `SETUP_VP_INSTALLED_VERSION`.
 - [x] **Cache.** In the same jobs, a run with a new lockfile misses the exact key, restores the newest cache with the same scope prefix, reports `SETUP_VP_CACHE_HIT=false`, and saves a cache with the new key. The next run restores that cache and reports `SETUP_VP_CACHE_HIT=true`.
+- [x] **Save with no install.** Probe runs on CircleCI Cloud, on four executors. The executors were Docker x86 and arm (`cimg/node:24.11`), Linux machine (`ubuntu-2404:current`), and macOS (Xcode 27.2 image, `m4pro.medium`):
+  - The bug, with the orb at 2fc69aa: the job used `cache: true`, `run-install: "false"`, and a new lockfile. The first job restored an old cache through the prefix. It saved that cache with the new key before the manual install. The second job reported `SETUP_VP_CACHE_HIT=true`, and `npm ci --offline` failed with `ENOTCACHED`.
+  - `save_cache` with a path that does not exist prints `Skipping cache save - none of these paths exist`. The step passes, the job continues, and a later job finds no cache for the key. The result is the same when `restore_cache` filled the path and a later step deleted it. The CircleCI docs do not describe this behavior, so the E2E config has two jobs for it.
+  - `save_cache` with an empty directory stores a cache (119 B). An empty directory therefore does not prevent the save.
+  - A second `save_cache` with an existing key prints `Skipping cache generation, cache already exists for key`. A restore then gives the first content.
+  - `equal: ["false", << parameters.run-install >>]` removes a step only for the literal `"false"`. The values `"False"` and `"[]"` keep the step. `circleci-agent step halt` ends the job with success and skips all later steps. It therefore cannot skip one step.
+  - With the orb at c4e2ed6, a job with no install saves no cache on all four executors. The result is the same for `run-install: "[]"`. A later job with an install saves the new key. After that, a job with `run-install: "false"` reports a hit, and `npm ci --offline` passes.
 - [x] **Boolean parameters.** CircleCI Cloud renders a boolean parameter in a step `environment` as `1` for true, not as `true`. `circleci config process` shows `true`, so only a real run shows the value. The runtime accepts `1` and `true` for `cache`, `cache-save`, and `sfw`.
 - [x] **Nested scripts.** Bash sources `$BASH_ENV` in each nested non-interactive script. With a full `PATH` value in `$BASH_ENV`, pyenv and rbenv init on the macOS image failed in each step after prepare (`pyenv-commands: command not found`), because their scripts lost the directory that the parent added to `PATH`. With the guarded lines in [Environment Export](#environment-export), the steps print no shell errors.
 - [x] **Temporary directory on macOS.** `mktemp` gives a path under the `/var` symlink. Node.js resolves the symlink in `import.meta.url` but not in `process.argv[1]`, so the runtime must compare real paths to detect direct execution.

@@ -61,11 +61,12 @@
 
   <text class="tiny" x="556" y="196" text-anchor="middle">Restore the snapshot.</text>
   <text class="tiny" x="556" y="214" text-anchor="middle">Set up sfw, run vp install.</text>
-  <text class="tiny" x="556" y="232" text-anchor="middle">Save the snapshot.</text>
+  <text class="tiny" x="556" y="232" text-anchor="middle">Save it after an install.</text>
   <text class="tiny" x="556" y="250" text-anchor="middle">Export the outputs.</text>
 
   <text class="tiny" x="754" y="196" text-anchor="middle">Same key as restore_cache.</text>
   <text class="tiny" x="754" y="214" text-anchor="middle">Path: .setup-vp-cache/</text>
+  <text class="tiny" x="754" y="232" text-anchor="middle">No save if the path is absent.</text>
 
   <text class="tiny" x="952" y="196" text-anchor="middle">Bash sources $BASH_ENV</text>
   <text class="tiny" x="952" y="214" text-anchor="middle">at the start of each step.</text>

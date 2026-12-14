@@ -44,7 +44,7 @@ const buildSteps: Array<Step> = workflow.jobs.rebuild.steps;
 const commitSteps: Array<Step> = publisher.jobs.publish.steps;
 const prepareStep = commitSteps.find((step) => step.id === "prepare")!;
 const publishStep = commitSteps.at(-1)!;
-const bundleFiles = ["index.mjs", "gitlab/index.mjs", "azure/index.mjs"];
+const bundleFiles = ["index.mjs", "gitlab/index.mjs", "azure/index.mjs", "circleci/index.mjs"];
 const headSha = "a".repeat(40);
 const tempDirs: Array<string> = [];
 const require = createRequire(import.meta.url);
@@ -258,6 +258,7 @@ describe("bundle artifact validation and commit", () => {
     expect(f.input().fileChanges.additions.map((entry) => entry.path)).toEqual([
       "dist/gitlab/index.mjs",
       "dist/azure/index.mjs",
+      "dist/circleci/index.mjs",
     ]);
   });
 
