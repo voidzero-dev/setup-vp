@@ -202,4 +202,4 @@ From #227, plus items that the CircleCI docs do not answer:
 
 ## Open Questions
 
-1. The E2E project is a personal project (`naokihaba/cci-probe`) for now. A project that VoidZero maintains should not depend on a project that a person outside the company owns. Should a maintainer create the E2E project in a `voidzero-dev` CircleCI org before release?
+1. Resolved: the first E2E project was a personal project (`naokihaba/cci-probe`). A project that VoidZero maintains should not depend on a project that a person outside the company owns. A maintainer created the E2E project in a `voidzero-dev` CircleCI organization: [`voidzero-dev/setup-vp-circleci-test`](https://github.com/voidzero-dev/setup-vp-circleci-test).
