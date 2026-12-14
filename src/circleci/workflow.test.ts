@@ -311,6 +311,10 @@ describe("CircleCI E2E trigger", () => {
   });
 });
 
+function isLockFileStep(step: unknown, suite: string): boolean {
+  return JSON.stringify(step) === JSON.stringify({ "use-new-lock-file": { suite } });
+}
+
 describe("CircleCI E2E test project config", () => {
   const config: {
     parameters: Record<string, { type: string }>;
@@ -357,8 +361,29 @@ describe("CircleCI E2E test project config", () => {
         },
       });
       // The lock file must change before setup calculates the cache key.
-      expect(steps.indexOf("use-new-lock-file")).toBeGreaterThan(-1);
-      expect(steps.indexOf("use-new-lock-file")).toBeLessThan(setup);
+      const lockFile = steps.findIndex((step) => isLockFileStep(step, "no-install"));
+      expect(lockFile).toBeGreaterThan(-1);
+      expect(lockFile).toBeLessThan(setup);
     }
+  });
+
+  it("runs the cache round trip against a key that no earlier pipeline saved", () => {
+    for (const name of ["install", "cache-hit"]) {
+      const steps = config.jobs[name]?.steps ?? [];
+      const setup = steps.findIndex(
+        (step) => typeof step === "object" && step !== null && "setup-vp/setup" in step,
+      );
+      // The two jobs share one key. It differs from the key of the jobs with no install.
+      const lockFile = steps.findIndex((step) => isLockFileStep(step, "install"));
+      expect(lockFile).toBeGreaterThan(-1);
+      expect(lockFile).toBeLessThan(setup);
+    }
+    // Without the miss in `install`, the hit could come from a cache of an earlier pipeline.
+    expect(config.jobs.install?.steps).toContainEqual({
+      run: { name: "Check the cache miss", command: 'test "$SETUP_VP_CACHE_HIT" = false' },
+    });
+    expect(config.jobs["cache-hit"]?.steps).toContainEqual({
+      run: { name: "Check the cache hit", command: 'test "$SETUP_VP_CACHE_HIT" = true' },
+    });
   });
 });

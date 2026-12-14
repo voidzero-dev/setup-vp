@@ -24,34 +24,53 @@ commands:
             echo "SETUP_VP_CACHE_HIT=$SETUP_VP_CACHE_HIT"
             test -n "$SETUP_VP_INSTALLED_VERSION"
   # Give the lock file a hash that no earlier pipeline used, so that its cache key is new.
+  # Jobs with the same `suite` in one workflow get the same key. Other suites get a different key.
+  # The package name changes in both files. If only the lock file changed, the install would
+  # write the old name back, and the saved cache would not match the key.
   use-new-lock-file:
+    parameters:
+      suite:
+        type: string
     steps:
       - run:
           name: Change the lock file hash
           command: |
             node -e "
               const fs = require('node:fs');
-              const lock = JSON.parse(fs.readFileSync('package-lock.json', 'utf8'));
-              lock.name = 'e2e-' + process.env.CIRCLE_WORKFLOW_ID;
-              fs.writeFileSync('package-lock.json', JSON.stringify(lock, null, 2) + '\n');
+              const name = 'e2e-<< parameters.suite >>-' + process.env.CIRCLE_WORKFLOW_ID;
+              for (const file of ['package.json', 'package-lock.json']) {
+                const json = JSON.parse(fs.readFileSync(file, 'utf8'));
+                json.name = name;
+                if (json.packages) json.packages[''].name = name;
+                fs.writeFileSync(file, JSON.stringify(json, null, 2) + '\n');
+              }
             "
 
 jobs:
+  # The key is new in each workflow, so a cache from an earlier pipeline cannot be an exact hit.
+  # The first run must miss. Then the hit in `cache-hit` proves that this runtime saved the cache.
   install:
     docker:
       - image: cimg/node:24.11
     steps:
       - checkout
+      - use-new-lock-file:
+          suite: install
       - setup-vp/setup:
           setup-ref: << pipeline.parameters.setup-ref >>
           cache: true
       - check
+      - run:
+          name: Check the cache miss
+          command: test "$SETUP_VP_CACHE_HIT" = false
   # This job runs after `install` has saved the cache, so the exact key must hit.
   cache-hit:
     docker:
       - image: cimg/node:24.11
     steps:
       - checkout
+      - use-new-lock-file:
+          suite: install
       - setup-vp/setup:
           setup-ref: << pipeline.parameters.setup-ref >>
           cache: true
@@ -66,7 +85,8 @@ jobs:
       - image: cimg/node:24.11
     steps:
       - checkout
-      - use-new-lock-file
+      - use-new-lock-file:
+          suite: no-install
       - setup-vp/setup:
           setup-ref: << pipeline.parameters.setup-ref >>
           cache: true
@@ -88,7 +108,8 @@ jobs:
       - image: cimg/node:24.11
     steps:
       - checkout
-      - use-new-lock-file
+      - use-new-lock-file:
+          suite: no-install
       - setup-vp/setup:
           setup-ref: << pipeline.parameters.setup-ref >>
           cache: true
