@@ -17,7 +17,7 @@ setup-vp installs [Vite+](https://viteplus.dev) (`vp`) through GitHub Actions, G
 - Preserve function and class names in the bundle minification settings. Cache dependencies compare error names with class names.
 - Write to CircleCI's `$BASH_ENV` only through `exportShellEnv`, `exportShellEnvDefault`, and `extendShellPath` in `src/ci/shell-env.ts`. Use `exportShellEnvDefault` for a value that a later command can set, such as the `NODE_AUTH_TOKEN` placeholder. Bash runs that file as shell code in each later step and in each nested script, so add directories to `PATH` instead of exporting a full `PATH` value. Do not export real registry tokens to it.
 - Target native `vp.exe` for Windows execution. Do not add legacy `vp.cmd` compatibility.
-- Change lock-file detection only in `src/ci/cache.ts`; `src/utils.ts` calls it for GitHub Actions. The lock files are `pnpm-lock.yaml`, `bun.lockb`, `bun.lock`, `package-lock.json`, `npm-shrinkwrap.json`, and `yarn.lock`. `bun.lockb` identifies a Bun cache; version extraction requires the text `bun.lock`.
+- Change lock-file detection only in `src/ci/cache.ts`, which all integrations use. The lock files are `pnpm-lock.yaml`, `bun.lockb`, `bun.lock`, `package-lock.json`, `npm-shrinkwrap.json`, and `yarn.lock`. `bun.lockb` identifies a Bun cache; version extraction requires the text `bun.lock`.
 
 ## Testing
 

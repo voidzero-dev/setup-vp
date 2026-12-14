@@ -1,12 +1,10 @@
-import { info, warning, debug } from "@actions/core";
+import { warning, debug } from "@actions/core";
 import { getExecOutput } from "@actions/exec";
 import { existsSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
 import type { Inputs } from "./types.js";
 import { LockFileType } from "./types.js";
-import type { LockFileInfo } from "./types.js";
-import { detectLockFile as detectLockFileCore } from "./ci/cache.js";
 import { isWindows } from "./ci/platform.js";
 
 const VP_VERSION_RE = /^\s*vp\s+v?(\d[^\s]*)/im;
@@ -74,23 +72,6 @@ export function getConfiguredProjectDir(inputs: Inputs): string {
 
 export function getInstallCwd(projectDir: string, cwd?: string): string {
   return cwd ? resolvePath(cwd, projectDir) : projectDir;
-}
-
-/**
- * Detect a lock file in the provided workspace directory.
- * Defaults to the GitHub workspace root.
- * The shared detection in src/ci/cache.ts holds the lock file names; this function adds the log.
- */
-export function detectLockFile(
-  explicitPath?: string,
-  workspace = getWorkspaceDir(),
-  silent = false,
-): LockFileInfo | undefined {
-  const lockFile = detectLockFileCore(explicitPath, workspace);
-  if (lockFile && !explicitPath && !silent) {
-    info(`Auto-detected lock file: ${lockFile.filename}`);
-  }
-  return lockFile;
 }
 
 /**
