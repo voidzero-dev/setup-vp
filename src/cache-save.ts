@@ -33,9 +33,9 @@ export async function saveCache(): Promise<void> {
       return;
     }
 
-    const pruneCwd = getState(State.PnpmPruneCwd);
-    if (pruneCwd && cachePaths.length === 1) {
-      await prunePnpmStore(pruneCwd, cachePaths[0]);
+    const lockFile = getState(State.PnpmPruneLockFile);
+    if (lockFile && cachePaths.length === 1) {
+      await prunePnpmStore(lockFile, cachePaths[0]);
     }
 
     const cacheId = await saveCacheAction(cachePaths, primaryKey);

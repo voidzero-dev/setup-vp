@@ -1376,6 +1376,8 @@ jobs:
         run: vp run build
       - name: Unit tests
         run: vp run test
+      - name: Verify offline pnpm installs after cache pruning
+        run: node --test test/cache-prune.test.mjs
 
   build:
     runs-on: ubuntu-latest

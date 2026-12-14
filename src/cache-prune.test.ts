@@ -2,7 +2,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { restoreCache as restore, saveCache as save } from "@actions/cache";
 import { getState, saveState, warning } from "@actions/core";
 import { exec, getExecOutput } from "@actions/exec";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { restoreCache } from "./cache-restore.js";
@@ -28,6 +36,16 @@ let manifest: string;
 let workspaceState: string;
 let inputs: Inputs;
 
+function recordWorkspace(...projects: Array<string>): void {
+  writeFileSync(
+    workspaceState,
+    JSON.stringify({
+      filteredInstall: false,
+      projects: Object.fromEntries(projects.map((project) => [project, {}])),
+    }),
+  );
+}
+
 function recordInstall(storeDir: string, devDependencies = true): void {
   const included = { dependencies: true, devDependencies, optionalDependencies: true };
   writeFileSync(manifest, JSON.stringify({ storeDir, included }));
@@ -44,14 +62,15 @@ function currentManager(name: string, version: string): void {
 beforeEach(() => {
   vi.resetAllMocks();
   vi.stubEnv("ACTIONS_CACHE_MODE", undefined);
-  root = mkdtempSync(join(tmpdir(), "setup-vp-prune-test-"));
+  root = realpathSync(mkdtempSync(join(tmpdir(), "setup-vp-prune-test-")));
   cwd = join(root, "app");
-  store = join(root, "pnpm store", "v11");
+  store = join(root, "app-store with spaces", "v11");
+  mkdirSync(store, { recursive: true });
   manifest = join(cwd, "node_modules", ".modules.yaml");
   workspaceState = join(cwd, "node_modules", ".pnpm-workspace-state-v1.json");
   mkdirSync(join(cwd, "node_modules"), { recursive: true });
-  writeFileSync(workspaceState, JSON.stringify({ filteredInstall: false }));
-  writeFileSync(join(cwd, "pnpm-lock.yaml"), "");
+  recordWorkspace(cwd);
+  writeFileSync(join(cwd, "pnpm-lock.yaml"), "importers:\n  .: {}\n");
   recordInstall(store);
   inputs = {
     version: "",
@@ -156,16 +175,91 @@ describe("cache-prune", () => {
   it("prunes after a later step completes a full install with run-install disabled", async () => {
     rmSync(workspaceState);
     await restoreCache({ ...inputs, cachePrune: true, runInstall: [] });
-    writeFileSync(workspaceState, JSON.stringify({ filteredInstall: false }));
+    recordWorkspace(cwd);
     await saveCache();
     expect(exec).toHaveBeenCalledOnce();
     expect(save).toHaveBeenCalledOnce();
   });
 
+  it.each(["direct", "store symlink", "project symlink"])(
+    "keeps the store inside the project intact (%s)",
+    async (layout) => {
+      const local = join(cwd, ".pnpm-store", "v11");
+      mkdirSync(local, { recursive: true });
+      const link = join(root, "link");
+      if (layout === "store symlink") {
+        symlinkSync(local, link, "junction");
+      } else if (layout === "project symlink") {
+        symlinkSync(cwd, link, "junction");
+      }
+      const cachePath = layout === "store symlink" ? link : local;
+      recordInstall(cachePath);
+      vi.mocked(getExecOutput)
+        .mockReset()
+        .mockResolvedValueOnce({ exitCode: 0, stdout: cachePath, stderr: "" });
+      currentManager("pnpm", "12.29.0");
+      await restoreCache({
+        ...inputs,
+        cacheDependencyPath:
+          layout === "project symlink" ? "link/pnpm-lock.yaml" : "app/pnpm-lock.yaml",
+      });
+      await saveCache();
+      expect(exec).not.toHaveBeenCalled();
+      expect(save).toHaveBeenCalledExactlyOnceWith([cachePath], expect.any(String));
+      expect(warning).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([true, false])(
+    "checks all importers in the selected lock file (sparse: %s)",
+    async (sparse) => {
+      const lock = "pnpm-lock.branch.yaml";
+      writeFileSync(
+        join(cwd, lock),
+        [
+          "---",
+          "importers:",
+          "  .:",
+          "    packageManagerDependencies: {}",
+          "---",
+          "importers:",
+          "  apps/a: {}",
+          "  'apps/b': {}",
+        ].join("\n"),
+      );
+      recordWorkspace(join(cwd, "apps/a"), join(cwd, sparse ? "apps/other" : "apps/b"));
+      await restoreCache({ ...inputs, cacheDependencyPath: `app/${lock}` });
+      await saveCache();
+      expect(exec).toHaveBeenCalledTimes(sparse ? 0 : 1);
+      expect(save).toHaveBeenCalledOnce();
+    },
+  );
+
+  it.each(["", "importers: {}", "importers: []", "importers: {", "lockfileVersion: '9.0'"])(
+    "saves without pruning if importer coverage is unknown for %j",
+    async (lock) => {
+      await restoreCache(inputs);
+      writeFileSync(join(cwd, "pnpm-lock.yaml"), lock);
+      await saveCache();
+      expect(exec).not.toHaveBeenCalled();
+      expect(save).toHaveBeenCalledOnce();
+    },
+  );
+
+  it.each([true, "false", undefined])(
+    "requires an unfiltered install even if all projects are present (filteredInstall: %j)",
+    async (filteredInstall) => {
+      await restoreCache({ ...inputs, runInstall: [] });
+      writeFileSync(workspaceState, JSON.stringify({ filteredInstall, projects: { [cwd]: {} } }));
+      await saveCache();
+      expect(exec).not.toHaveBeenCalled();
+      expect(save).toHaveBeenCalledOnce();
+    },
+  );
+
   it.each([
-    ["filtered", '{"filteredInstall":true}'],
-    ["unknown", "{}"],
-    ["invalid", '{"filteredInstall":"false"}'],
+    ["missing projects", '{"filteredInstall":false}'],
+    ["invalid projects", '{"filteredInstall":false,"projects":[]}'],
     ["malformed", "{"],
     ["missing", undefined],
   ])("saves without pruning when pnpm workspace state is %s", async (_, state) => {
@@ -208,6 +302,7 @@ describe("cache-prune", () => {
       if (scenario === "missing") {
         rmSync(manifest);
       } else if (scenario === "different store") {
+        mkdirSync(join(root, "other-store"));
         recordInstall(join(root, "other-store"));
       } else {
         recordInstall(store, false);

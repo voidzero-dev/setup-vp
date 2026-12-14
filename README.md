@@ -522,7 +522,9 @@ When `cache-dependency-path` points to a lock file in a subdirectory, the action
 
 With `cache: true`, GitHub Actions can restore a previous pnpm store using a fallback key when the lock file changes. By default, the post action runs `vp pm cache clean` (`pnpm store prune`) before saving the new cache. This removes unused packages that would otherwise accumulate across lock file changes.
 
-Pruning requires [pnpm 12.16.0 or later](https://pnpm.io/blog/releases/12.16.0#store) and a full install from the restored store. The action skips pruning if any `run-install` entry uses `--filter`, `--filter-prod`, or `-F`. It also checks pnpm's install records before saving, including for manual installs after `run-install: false`. If the records are missing or indicate a partial install, the action saves the store without pruning.
+Pruning requires [pnpm 12.16.0 or later](https://pnpm.io/blog/releases/12.16.0#store) and a full install from a store outside the project directory. The action skips pruning if any `run-install` entry uses `--filter`, `--filter-prod`, or `-F`.
+
+Before saving, the action checks pnpm's install records, including for manual installs after `run-install: false`. It saves the store without pruning if it cannot confirm a full install of every project in the lock file. For example, a sparse checkout can omit a workspace package that a later job needs.
 
 An exact cache hit, a cache miss, or `cache-save: false` skips pruning. If pruning fails, the action warns and still tries to save the cache.
 
