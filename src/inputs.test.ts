@@ -1,5 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vite-plus/test";
 import { getInput, getBooleanInput } from "@actions/core";
+import { readFileSync } from "node:fs";
+import { parse as parseYaml } from "yaml";
+import { stringField } from "./ci/object.js";
 import { getInputs } from "./inputs.js";
 
 // Mock @actions/core
@@ -43,9 +46,13 @@ describe("getInputs", () => {
     vi.resetAllMocks();
   });
 
-  it("should return default values when no inputs provided", () => {
-    vi.mocked(getInput).mockReturnValue("");
-    vi.mocked(getBooleanInput).mockReturnValue(false);
+  it("uses the defaults GitHub Actions supplies from action.yml", () => {
+    const action: unknown = parseYaml(
+      readFileSync(new URL("../action.yml", import.meta.url), "utf8"),
+    );
+    const defaultValue = (name: string) => stringField(action, "inputs", name, "default") ?? "";
+    vi.mocked(getInput).mockImplementation(defaultValue);
+    vi.mocked(getBooleanInput).mockImplementation((name) => defaultValue(name) === "true");
 
     const inputs = getInputs();
 
@@ -56,12 +63,12 @@ describe("getInputs", () => {
       nodeVersion: undefined,
       nodeVersionFile: undefined,
       workingDirectory: undefined,
-      runInstall: [],
+      runInstall: [{}],
       sfw: false,
       cache: false,
       cacheToolchain: false,
-      cacheSave: false,
-      cachePrune: false,
+      cacheSave: true,
+      cachePrune: true,
       cacheDependencyPath: undefined,
     });
   });
@@ -184,11 +191,13 @@ describe("getInputs", () => {
     expect(inputs.cacheSave).toBe(true);
   });
 
-  it("parses cache-prune", () => {
+  it("allows cache-prune to be disabled independently of cache saving", () => {
     vi.mocked(getInput).mockReturnValue("");
-    vi.mocked(getBooleanInput).mockImplementation((name) => name === "cache-prune");
+    vi.mocked(getBooleanInput).mockImplementation(
+      (name) => name === "cache" || name === "cache-save",
+    );
 
-    expect(getInputs()).toMatchObject({ cachePrune: true, cacheSave: false });
+    expect(getInputs()).toMatchObject({ cache: true, cachePrune: false, cacheSave: true });
   });
 
   it("should parse sfw input", () => {

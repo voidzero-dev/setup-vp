@@ -25,6 +25,7 @@ let root: string;
 let cwd: string;
 let store: string;
 let manifest: string;
+let workspaceState: string;
 let inputs: Inputs;
 
 function recordInstall(storeDir: string, devDependencies = true): void {
@@ -47,7 +48,9 @@ beforeEach(() => {
   cwd = join(root, "app");
   store = join(root, "pnpm store", "v11");
   manifest = join(cwd, "node_modules", ".modules.yaml");
+  workspaceState = join(cwd, "node_modules", ".pnpm-workspace-state-v1.json");
   mkdirSync(join(cwd, "node_modules"), { recursive: true });
+  writeFileSync(workspaceState, JSON.stringify({ filteredInstall: false }));
   writeFileSync(join(cwd, "pnpm-lock.yaml"), "");
   recordInstall(store);
   inputs = {
@@ -58,7 +61,6 @@ beforeEach(() => {
     sfw: false,
     cache: true,
     cacheSave: true,
-    cachePrune: true,
   };
 
   // Pass the state from the real restore logic to the post action.
@@ -79,7 +81,7 @@ afterEach(() => {
 });
 
 describe("cache-prune", () => {
-  it("prunes only the restored store in the lock file directory before saving", async () => {
+  it("prunes only the restored store by default after a full install", async () => {
     await restoreCache(inputs);
     await saveCache();
 
@@ -129,6 +131,53 @@ describe("cache-prune", () => {
     expect(getExecOutput).toHaveBeenCalledOnce();
     expect(exec).not.toHaveBeenCalled();
     expect(save).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { args: ["--filter", "frontend"] },
+    { args: ["--filter=frontend"] },
+    { args: ["--", "--filter-prod", "frontend"] },
+    { args: ["--", "--filter-prod=frontend"] },
+    { args: ["--", "-F", "frontend"] },
+    { args: ["--", "-Ffrontend"] },
+  ])("skips pruning for $args even with previous full install state", async ({ args }) => {
+    await restoreCache({
+      ...inputs,
+      cachePrune: true,
+      runInstall: [{ cwd: "other" }, { cwd: "app", args }],
+    });
+    await saveCache();
+
+    expect(getExecOutput).toHaveBeenCalledOnce();
+    expect(exec).not.toHaveBeenCalled();
+    expect(save).toHaveBeenCalledOnce();
+  });
+
+  it("prunes after a later step completes a full install with run-install disabled", async () => {
+    rmSync(workspaceState);
+    await restoreCache({ ...inputs, cachePrune: true, runInstall: [] });
+    writeFileSync(workspaceState, JSON.stringify({ filteredInstall: false }));
+    await saveCache();
+    expect(exec).toHaveBeenCalledOnce();
+    expect(save).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["filtered", '{"filteredInstall":true}'],
+    ["unknown", "{}"],
+    ["invalid", '{"filteredInstall":"false"}'],
+    ["malformed", "{"],
+    ["missing", undefined],
+  ])("saves without pruning when pnpm workspace state is %s", async (_, state) => {
+    await restoreCache({ ...inputs, cachePrune: true, runInstall: [] });
+    if (state === undefined) {
+      rmSync(workspaceState);
+    } else {
+      writeFileSync(workspaceState, state);
+    }
+    await saveCache();
+    expect(exec).not.toHaveBeenCalled();
+    expect(save).toHaveBeenCalledOnce();
   });
 
   it("leaves the store alone when the runner only allows cache reads", async () => {

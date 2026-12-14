@@ -20,9 +20,15 @@ const PnpmInstall = z.object({
   }),
 });
 
+// A filtered workspace can still include all three dependency groups. Check the
+// actual install as well as run-install args, including installs in later steps.
+const UnfilteredWorkspace = z.object({ filteredInstall: z.literal(false) });
+
 function installedFromStore(cwd: string, store: string): boolean {
-  const manifest = readFileIfExists(join(cwd, "node_modules", ".modules.yaml"));
-  if (!manifest) {
+  const modules = join(cwd, "node_modules");
+  const manifest = readFileIfExists(join(modules, ".modules.yaml"));
+  const workspace = readFileIfExists(join(modules, ".pnpm-workspace-state-v1.json"));
+  if (!manifest || !workspace || !UnfilteredWorkspace.safeParse(JSON.parse(workspace)).success) {
     return false;
   }
   const result = PnpmInstall.safeParse(JSON.parse(manifest));

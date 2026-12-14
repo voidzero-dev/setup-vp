@@ -7,6 +7,17 @@ import type { Inputs } from "./types.js";
 import { LockFileType, State, Outputs } from "./types.js";
 import { detectLockFile, getCacheDirectories, getConfiguredProjectDir } from "./utils.js";
 
+const PNPM_FILTER_RE = /^(?:--filter(?:-prod)?(?:=|$)|-F)/;
+
+function shouldPrunePnpmStore(inputs: Inputs): boolean {
+  // A filtered install can leave a previous full install's workspace state in place.
+  // Include flags passed through to pnpm after `--`.
+  return (
+    inputs.cachePrune !== false &&
+    !inputs.runInstall.some(({ args }) => args?.some((arg) => PNPM_FILTER_RE.test(arg)))
+  );
+}
+
 export async function restoreCache(inputs: Inputs): Promise<void> {
   const projectDir = getConfiguredProjectDir(inputs);
 
@@ -65,7 +76,11 @@ export async function restoreCache(inputs: Inputs): Promise<void> {
     info(`Cache restored from key: ${matchedKey}`);
     saveState(State.CacheMatchedKey, matchedKey);
     // Only a fallback restore carries packages from an older lock file into a new cache.
-    if (inputs.cachePrune && lockFile.type === LockFileType.Pnpm && matchedKey !== primaryKey) {
+    if (
+      matchedKey !== primaryKey &&
+      lockFile.type === LockFileType.Pnpm &&
+      shouldPrunePnpmStore(inputs)
+    ) {
       saveState(State.PnpmPruneCwd, cacheCwd);
     }
     setOutput(Outputs.CacheHit, true);
