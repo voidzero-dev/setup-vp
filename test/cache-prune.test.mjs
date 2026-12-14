@@ -1,3 +1,4 @@
+import { hashFiles } from "@actions/glob";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
@@ -19,7 +20,7 @@ import { fileURLToPath } from "node:url";
 const bundle = fileURLToPath(new URL("../dist/index.mjs", import.meta.url));
 const vp = process.platform === "win32" ? "vp.exe" : "vp";
 
-function runPost(cwd, store, env) {
+function runPost({ cwd, store, env, lockFile, lockHash }) {
   return execFileSync(process.execPath, [bundle], {
     cwd,
     encoding: "utf8",
@@ -37,15 +38,18 @@ function runPost(cwd, store, env) {
       "INPUT_CACHE-PRUNE": "true",
       "INPUT_CACHE-TOOLCHAIN": "false",
       STATE_IS_POST: "true",
-      STATE_CACHE_PRIMARY_KEY: "vite-plus-pnpm-new",
+      STATE_CACHE_PRIMARY_KEY: `vite-plus-pnpm-${lockHash}`,
       STATE_CACHE_MATCHED_KEY: "vite-plus-pnpm-old",
       STATE_CACHE_PATHS: JSON.stringify([store]),
-      STATE_PNPM_PRUNE_LOCK_FILE: join(cwd, "pnpm-lock.yaml"),
+      STATE_PNPM_PRUNE_LOCK_FILE: lockFile,
+      STATE_PNPM_PRUNE_LOCK_HASH: lockHash,
     },
   });
 }
 
-function prepareProject(root, local) {
+async function prepareProject(t, { local = false, keepPicocolors = false }) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "setup-vp-prune-")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
   const cwd = join(root, "project");
   const modules = join(cwd, "node_modules");
   const storeDir = join(local ? cwd : root, ".pnpm-store");
@@ -82,11 +86,17 @@ function prepareProject(root, local) {
   writeRoot({ ...dependencies, picocolors: "1.1.1" });
   run("install", "--ignore-scripts", "--no-frozen-lockfile");
   const store = run("pm", "cache", "dir");
-  assert.equal(realpathSync(dirname(store)), realpathSync(storeDir));
-  writeRoot(dependencies);
-  run("install", "--offline", "--no-frozen-lockfile", "--lockfile-only");
+  assert.equal(realpathSync.native(dirname(store)), realpathSync.native(storeDir));
+  if (!keepPicocolors) {
+    writeRoot(dependencies);
+    run("install", "--offline", "--no-frozen-lockfile", "--lockfile-only");
+  }
   clearInstall();
-  return { cwd, modules, extra, store, env, install, clearInstall };
+  // Capture the cache key before the job can change the lockfile.
+  const lockFile = join(cwd, "pnpm-lock.yaml");
+  const lockHash = await hashFiles(lockFile, root);
+  assert.ok(lockHash);
+  return { root, cwd, modules, extra, store, env, lockFile, lockHash, run, install, clearInstall };
 }
 
 function countStoreFiles(store) {
@@ -114,11 +124,9 @@ for (const { name, local, sparse, projectCount, prune } of [
   { name: "a sparse checkout", sparse: true, projectCount: 1 },
   { name: "a full workspace and an external store", projectCount: 2, prune: true },
 ]) {
-  await test(`pnpm offline reinstall after the post step with ${name}`, (t) => {
-    const root = realpathSync(mkdtempSync(join(tmpdir(), "setup-vp-prune-")));
-    t.after(() => rmSync(root, { recursive: true, force: true }));
-    const project = prepareProject(root, local);
-    const { cwd, modules, extra, store, env } = project;
+  await test(`pnpm offline reinstall after the post step with ${name}`, async (t) => {
+    const project = await prepareProject(t, { local });
+    const { root, modules, extra, store } = project;
 
     if (sparse) {
       renameSync(extra, join(root, "b"));
@@ -126,8 +134,9 @@ for (const { name, local, sparse, projectCount, prune } of [
     project.install();
     checkWorkspaceState(modules, projectCount);
     const before = countStoreFiles(store);
-    const output = runPost(cwd, store, env);
+    const output = runPost(project);
     const after = countStoreFiles(store);
+    t.diagnostic(`Store files before and after the post step: ${before} -> ${after}`);
 
     // The next job has a complete checkout and only the store left by the post step.
     project.clearInstall();
@@ -142,3 +151,26 @@ for (const { name, local, sparse, projectCount, prune } of [
     }
   });
 }
+
+await test("pnpm offline reinstall of the original version after a job changes the lockfile", async (t) => {
+  const project = await prepareProject(t, { keepPicocolors: true });
+  const { cwd, modules, lockFile } = project;
+  const manifest = join(cwd, "package.json");
+  const originalManifest = readFileSync(manifest);
+  const originalLock = readFileSync(lockFile);
+  const version = () =>
+    JSON.parse(readFileSync(join(modules, "picocolors", "package.json"), "utf8")).version;
+
+  project.install();
+  project.run("add", "picocolors@1.0.0", "-E", "-w", "--ignore-scripts");
+  assert.equal(version(), "1.0.0");
+  assert.notDeepEqual(readFileSync(lockFile), originalLock);
+  checkWorkspaceState(modules, 2);
+  runPost(project);
+
+  project.clearInstall();
+  writeFileSync(manifest, originalManifest);
+  writeFileSync(lockFile, originalLock);
+  project.install();
+  assert.equal(version(), "1.1.1");
+});

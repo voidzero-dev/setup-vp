@@ -47,6 +47,7 @@ export enum State {
   CacheMatchedKey = "CACHE_MATCHED_KEY",
   CachePaths = "CACHE_PATHS",
   PnpmPruneLockFile = "PNPM_PRUNE_LOCK_FILE",
+  PnpmPruneLockHash = "PNPM_PRUNE_LOCK_HASH",
   InstalledVersion = "INSTALLED_VERSION",
   ToolchainCachePlan = "TOOLCHAIN_CACHE_PLAN",
   ToolchainCacheHit = "TOOLCHAIN_CACHE_HIT",

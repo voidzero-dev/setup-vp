@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { restoreCache as restore, saveCache as save } from "@actions/cache";
-import { getState, saveState, warning } from "@actions/core";
+import { getState, info, saveState, warning } from "@actions/core";
 import { exec, getExecOutput } from "@actions/exec";
+import { hashFiles } from "@actions/glob";
 import {
   existsSync,
   mkdirSync,
@@ -12,13 +13,13 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, toNamespacedPath } from "node:path";
 import { restoreCache } from "./cache-restore.js";
 import { saveCache } from "./cache-save.js";
 import type { Inputs } from "./types.js";
 
 vi.mock("@actions/cache", () => ({ restoreCache: vi.fn(), saveCache: vi.fn() }));
-vi.mock("@actions/glob", () => ({ hashFiles: async () => "new" }));
+vi.mock("@actions/glob", () => ({ hashFiles: vi.fn() }));
 vi.mock("@actions/core", () => ({
   debug: vi.fn(),
   getState: vi.fn(),
@@ -88,6 +89,7 @@ beforeEach(() => {
     state.set(key, String(value));
   });
   vi.mocked(getState).mockImplementation((key) => state.get(key) ?? "");
+  vi.mocked(hashFiles).mockResolvedValue("new");
   vi.mocked(restore).mockResolvedValue("previous-key");
   vi.mocked(save).mockResolvedValue(42);
   vi.mocked(getExecOutput).mockResolvedValueOnce({ exitCode: 0, stdout: store, stderr: "" });
@@ -150,6 +152,31 @@ describe("cache-prune", () => {
     expect(getExecOutput).toHaveBeenCalledOnce();
     expect(exec).not.toHaveBeenCalled();
     expect(save).not.toHaveBeenCalled();
+    expect(hashFiles).toHaveBeenCalledOnce();
+  });
+
+  it.each(["changed", ""])(
+    "keeps the original cache key and store when the post hash is %j",
+    async (hash) => {
+      await restoreCache(inputs);
+      vi.mocked(hashFiles).mockResolvedValueOnce(hash);
+      await saveCache();
+
+      expect(hashFiles).toHaveBeenCalledTimes(2);
+      expect(hashFiles).toHaveBeenLastCalledWith(join(cwd, "pnpm-lock.yaml"));
+      expect(exec).not.toHaveBeenCalled();
+      expect(info).toHaveBeenCalledWith(expect.stringContaining("original cache key"));
+      expect(save).toHaveBeenCalledExactlyOnceWith([store], expect.stringMatching(/-pnpm-new$/));
+    },
+  );
+
+  it("still saves without pruning if the second hash fails", async () => {
+    await restoreCache(inputs);
+    vi.mocked(hashFiles).mockRejectedValueOnce(new Error("lock file is unreadable"));
+    await saveCache();
+    expect(exec).not.toHaveBeenCalled();
+    expect(warning).toHaveBeenCalledWith(expect.stringContaining("lock file is unreadable"));
+    expect(save).toHaveBeenCalledExactlyOnceWith([store], expect.stringMatching(/-pnpm-new$/));
   });
 
   it.each([
@@ -210,6 +237,53 @@ describe("cache-prune", () => {
     },
   );
 
+  it("matches store and project aliases in the install records", async () => {
+    const projectLink = join(root, "project-link");
+    const storeLink = join(root, "store-link");
+    symlinkSync(cwd, projectLink, "junction");
+    symlinkSync(store, storeLink, "junction");
+    recordWorkspace(projectLink);
+    recordInstall(storeLink);
+    await restoreCache(inputs);
+    await saveCache();
+    expect(exec).toHaveBeenCalledOnce();
+    expect(save).toHaveBeenCalledExactlyOnceWith([store], expect.any(String));
+  });
+
+  it.runIf(process.platform === "win32")(
+    "matches Windows namespaced paths in pnpm records",
+    async () => {
+      recordWorkspace(toNamespacedPath(cwd));
+      recordInstall(toNamespacedPath(store));
+      await restoreCache(inputs);
+      await saveCache();
+      expect(exec).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("skips a missing project even if its path is still in the install records", async () => {
+    writeFileSync(join(cwd, "pnpm-lock.yaml"), "importers:\n  .: {}\n  missing: {}\n");
+    recordWorkspace(cwd, join(cwd, "missing"));
+    await restoreCache(inputs);
+    await saveCache();
+    expect(exec).not.toHaveBeenCalled();
+    expect(info).toHaveBeenCalledWith(expect.stringContaining('project "missing"'));
+    expect(warning).not.toHaveBeenCalled();
+    expect(save).toHaveBeenCalledOnce();
+  });
+
+  it("skips an importer that resolves outside the workspace", async () => {
+    const outside = join(root, "other-project");
+    mkdirSync(outside);
+    symlinkSync(outside, join(cwd, "link"), "junction");
+    writeFileSync(join(cwd, "pnpm-lock.yaml"), "importers:\n  .: {}\n  link: {}\n");
+    recordWorkspace(cwd, outside);
+    await restoreCache(inputs);
+    await saveCache();
+    expect(exec).not.toHaveBeenCalled();
+    expect(save).toHaveBeenCalledOnce();
+  });
+
   it.each([true, false])(
     "checks all importers in the selected lock file (sparse: %s)",
     async (sparse) => {
@@ -227,10 +301,17 @@ describe("cache-prune", () => {
           "  'apps/b': {}",
         ].join("\n"),
       );
+      for (const app of ["a", "b", "other"]) {
+        mkdirSync(join(cwd, "apps", app), { recursive: true });
+      }
       recordWorkspace(join(cwd, "apps/a"), join(cwd, sparse ? "apps/other" : "apps/b"));
       await restoreCache({ ...inputs, cacheDependencyPath: `app/${lock}` });
       await saveCache();
       expect(exec).toHaveBeenCalledTimes(sparse ? 0 : 1);
+      expect(hashFiles).toHaveBeenLastCalledWith(join(cwd, lock));
+      if (sparse) {
+        expect(info).toHaveBeenCalledWith(expect.stringContaining('project "apps/b"'));
+      }
       expect(save).toHaveBeenCalledOnce();
     },
   );
@@ -310,6 +391,9 @@ describe("cache-prune", () => {
       await saveCache();
       expect(exec).not.toHaveBeenCalled();
       expect(save).toHaveBeenCalledOnce();
+      if (scenario === "different store") {
+        expect(info).toHaveBeenCalledWith(expect.stringContaining("install used store"));
+      }
     },
   );
 

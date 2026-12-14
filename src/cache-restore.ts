@@ -82,6 +82,7 @@ export async function restoreCache(inputs: Inputs): Promise<void> {
       shouldPrunePnpmStore(inputs)
     ) {
       saveState(State.PnpmPruneLockFile, lockFile.path);
+      saveState(State.PnpmPruneLockHash, fileHash);
     }
     setOutput(Outputs.CacheHit, true);
   } else {
