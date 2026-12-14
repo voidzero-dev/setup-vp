@@ -339,8 +339,10 @@ describe("GitLab setup parity", () => {
       vi.stubEnv("SETUP_VP_RUN_INSTALL", "true");
       // A reused runner can still have the path from a previous cached job.
       vi.stubEnv("SETUP_VP_SFW_CACHE_DIR", path.join(root, ".setup-vp-cache", "sfw"));
+      const jobTemp = path.join(root, "job temp");
+      mkdirSync(jobTemp);
+      vi.stubEnv("SETUP_VP_SFW_TEMP_DIR", jobTemp);
       const download = vi.fn(async (_url: string, file: string) => {
-        directories.push(path.dirname(file));
         writeFileSync(file, "sfw binary");
       });
       vi.mocked(setupSfw).mockImplementationOnce(async (entries, options) => {
@@ -357,6 +359,11 @@ describe("GitLab setup parity", () => {
       await main();
 
       expect(download).toHaveBeenCalledOnce();
+      const executable = download.mock.calls[0][1];
+      expect(path.dirname(path.dirname(executable))).toBe(jobTemp);
+      expect(readFileSync(path.join(root, "shell.env"), "utf8")).toContain(
+        path.dirname(executable),
+      );
       expect(existsSync(path.join(root, ".setup-vp-cache"))).toBe(cacheEnabled === "true");
       const cacheDir = process.env.SETUP_VP_SFW_CACHE_DIR;
       expect(cacheDir).toBe(

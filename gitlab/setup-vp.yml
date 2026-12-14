@@ -90,14 +90,23 @@ spec:
           ;;
       esac
 
-      setup_vp_bootstrap_tmp="$(mktemp "${TMPDIR:-/tmp}/setup-vp-gitlab-bootstrap.XXXXXX")"
-      setup_vp_env_tmp="$(mktemp "${TMPDIR:-/tmp}/setup-vp-gitlab-env.XXXXXX")"
+      setup_vp_tmp_root="${TMPDIR:-/tmp}"
+      case "$setup_vp_tmp_root" in /*) ;; *) setup_vp_tmp_root="$PWD/$setup_vp_tmp_root" ;; esac
+      setup_vp_bootstrap_tmp="$(mktemp "$setup_vp_tmp_root/setup-vp-gitlab-bootstrap.XXXXXX")"
+      setup_vp_env_tmp="$(mktemp "$setup_vp_tmp_root/setup-vp-gitlab-env.XXXXXX")"
       chmod 600 "$setup_vp_env_tmp"
       export SETUP_VP_ENV_FILE="$setup_vp_env_tmp"
-      trap 'rm -f "$setup_vp_bootstrap_tmp" "$setup_vp_env_tmp"' EXIT
+      # The job script still needs sfw on PATH after the bootstrap process exits.
+      setup_vp_sfw_tmp=""
+      trap 'rm -f "$setup_vp_bootstrap_tmp" "$setup_vp_env_tmp"
+            if [ -n "$setup_vp_sfw_tmp" ]; then rm -rf -- "$setup_vp_sfw_tmp"; fi' EXIT
+      if [ "$SETUP_VP_SFW" = true ]; then
+        setup_vp_sfw_tmp="$(mktemp -d "$setup_vp_tmp_root/setup-vp-gitlab-sfw.XXXXXX")"
+      fi
+      readonly setup_vp_sfw_tmp
       setup_vp_bootstrap_url="https://raw.githubusercontent.com/voidzero-dev/setup-vp/${SETUP_VP_SETUP_REF}/gitlab/bootstrap.sh"
       setup_vp_download "$setup_vp_bootstrap_url" "$setup_vp_bootstrap_tmp"
-      bash "$setup_vp_bootstrap_tmp"
+      SETUP_VP_SFW_TEMP_DIR="$setup_vp_sfw_tmp" bash "$setup_vp_bootstrap_tmp"
       . "$setup_vp_env_tmp"
 
 .setup-vp:

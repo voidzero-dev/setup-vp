@@ -1,10 +1,12 @@
 import { createHash } from "node:crypto";
 import {
+  chmodSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -108,6 +110,21 @@ async function fixture() {
 }
 
 describe("portable sfw cache", () => {
+  it.skipIf(process.platform === "win32")(
+    "keeps sfw executable for older cache readers and private installs",
+    async () => {
+      const { bin, download, options } = await fixture();
+      const fresh = await setupSfw([{}], { ...options, env: {} });
+      expect(statSync(fresh.executable).mode & 0o777).toBe(0o755);
+      expect(statSync(bin).mode & 0o777).toBe(0o755);
+
+      chmodSync(bin, 0o644);
+      const hit = await setupSfw([{}], { ...options, env: {} });
+      expect(download).toHaveBeenCalledTimes(1);
+      expect(statSync(hit.executable).mode & 0o777).toBe(0o755);
+    },
+  );
+
   it("uses a verified private copy of a cached binary", async () => {
     const { bin, download, options } = await fixture();
     await setupSfw([{}], { ...options, env: {} });

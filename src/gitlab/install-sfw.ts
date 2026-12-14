@@ -18,6 +18,7 @@ export async function setupSfw(
   return setupSfwCore(runInstallEntries, {
     env,
     vitePlusVersion,
+    tempDirectory: env.SETUP_VP_SFW_TEMP_DIR,
     exportVariable: (name, value) => exportShellEnv(name, value, env),
   });
 }

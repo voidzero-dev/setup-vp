@@ -192,6 +192,7 @@ export async function runFinalize(
   const installCommand = await ports.setupSfw(runInstallEntries, {
     env,
     sfwEnabled: inputs.sfw,
+    tempDirectory: env.AGENT_TEMPDIRECTORY,
     vitePlusVersion: env.SETUP_VP_RESOLVED_VERSION || inputs.version,
     logWarning: ports.logWarning,
     exportVariable: (name, value) => {

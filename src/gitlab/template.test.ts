@@ -1,7 +1,15 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 import { parseAllDocuments } from "yaml";
 import { z } from "zod/mini";
@@ -180,6 +188,106 @@ describe("GitLab native templates", () => {
     expect(bootstrap).toContain(". $envFile");
     expect(bootstrap).toContain("finally");
   });
+
+  it.skipIf(process.platform === "win32").each(["sh", "bash"])(
+    "keeps sfw on PATH until the GitLab job shell exits (%s)",
+    (shell) => {
+      const { jobs } = readTemplate("setup-vp.yml");
+      const bootstrap = z.string().parse(jobs[".setup-vp-bootstrap"].before_script[0]);
+      const root = mkdtempSync(join(tmpdir(), "setup-vp job-"));
+      const script = `
+curl() {
+  cat > "$8" <<'BOOTSTRAP'
+set -eu
+bin="$(mktemp -d "$SETUP_VP_SFW_TEMP_DIR/setup-vp-sfw-XXXXXX")"
+printf '#!/bin/sh\\necho sfw-ready\\n' > "$bin/sfw"
+chmod 755 "$bin/sfw"
+printf 'export PATH="%s:$PATH"\\n' "$bin" > "$SETUP_VP_ENV_FILE"
+BOOTSTRAP
+}
+${bootstrap}
+cd /
+sfw
+exit "$JOB_STATUS"
+`;
+      try {
+        for (const status of [0, 23]) {
+          const result = spawnSync(shell, ["-c", script], {
+            encoding: "utf8",
+            env: {
+              ...process.env,
+              TMPDIR: root,
+              SETUP_VP_SFW: "true",
+              SETUP_VP_CACHE: "true",
+              SETUP_VP_SFW_TEMP_DIR: undefined,
+              JOB_STATUS: String(status),
+            },
+          });
+          expect(result.status, result.stderr).toBe(status);
+          expect(result.stdout.trim()).toBe("sfw-ready");
+          expect(readdirSync(root)).toEqual([]);
+        }
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.skipIf(process.platform !== "win32")(
+    "keeps sfw on PATH until the GitLab PowerShell job exits and removes only its private copy",
+    () => {
+      const { jobs } = readTemplate("setup-vp-windows.yml");
+      const bootstrap = z.string().parse(jobs[".setup-vp-bootstrap"].before_script[0]);
+      const root = mkdtempSync(join(tmpdir(), "setup-vp-windows-job-"));
+      const cache = join(root, "cache");
+      const script = join(root, "job.ps1");
+      try {
+        mkdirSync(cache);
+        writeFileSync(
+          script,
+          `function Invoke-WebRequest {
+  param($Uri, $OutFile, $TimeoutSec)
+  Set-Content -LiteralPath $OutFile -Value @'
+$bin = Join-Path $env:SETUP_VP_SFW_TEMP_DIR 'setup-vp-sfw-test'
+New-Item -ItemType Directory -Path $bin | Out-Null
+Copy-Item -LiteralPath $env:SETUP_VP_TEST_NODE -Destination (Join-Path $bin 'sfw.exe')
+Set-Content -LiteralPath $env:SETUP_VP_ENV_FILE -Value '$env:PATH = "$env:SETUP_VP_SFW_TEMP_DIR\\setup-vp-sfw-test;$env:PATH"'
+'@
+}
+${bootstrap}
+$env:SETUP_VP_SFW_TEMP_DIR = $env:SETUP_VP_SFW_CACHE_DIR
+sfw.exe --version
+Write-Output (Get-Command sfw.exe).Source
+`,
+        );
+        const result = spawnSync(
+          "powershell.exe",
+          ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script],
+          {
+            encoding: "utf8",
+            timeout: 10_000,
+            env: {
+              ...process.env,
+              TMP: root,
+              TEMP: root,
+              SETUP_VP_TEST_NODE: process.execPath,
+              SETUP_VP_SFW: "true",
+              SETUP_VP_SFW_CACHE_DIR: cache,
+              SETUP_VP_SFW_TEMP_DIR: cache,
+            },
+          },
+        );
+        expect(result.status, result.stderr).toBe(0);
+        const [output, executable] = result.stdout.trim().split(/\r?\n/);
+        expect(output).toBe(process.version);
+        expect(executable).toContain("setup-vp-sfw-test");
+        expect(existsSync(dirname(dirname(executable)))).toBe(false);
+        expect(existsSync(cache)).toBe(true);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
 
   it("passes identical literal string inputs through job variables on both platforms", () => {
     const unix = readTemplate("setup-vp.yml");

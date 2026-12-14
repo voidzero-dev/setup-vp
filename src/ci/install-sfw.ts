@@ -270,6 +270,7 @@ async function prepareVerifiedSfw(
   asset: SfwAsset,
   name: string,
   cacheDirectory: string | undefined,
+  tempDirectory: string,
   download: typeof downloadFile,
   warn: LogFn,
 ): Promise<string> {
@@ -279,20 +280,21 @@ async function prepareVerifiedSfw(
   }
   const cache = cacheDirectory && path.resolve(cacheDirectory, SFW_VERSION, asset);
   // Execute only a verified copy in private staging. The cache can live in the checkout.
-  const sfwDir = await mkdtemp(path.resolve(tmpdir(), "setup-vp-sfw-"));
+  const sfwDir = await mkdtemp(path.resolve(tempDirectory, "setup-vp-sfw-"));
   const sfwBin = path.join(sfwDir, name);
 
   try {
     const hit = cache && (await restoreCachedBinary(path.join(cache, name), sfwBin, digest, warn));
     if (!hit) {
       await downloadVerifiedBinary(download, asset, sfwBin, digest);
-      if (cache) {
-        await saveCachedBinary(sfwBin, cache).catch((error: unknown) => {
-          warn(`setup-vp: could not save verified sfw ${SFW_VERSION}: ${String(error)}`);
-        });
-      }
     }
+    // Older releases execute the cached file directly. Preserve its execute bits when copying.
     await chmod(sfwBin, 0o755);
+    if (cache && !hit) {
+      await saveCachedBinary(sfwBin, cache).catch((error: unknown) => {
+        warn(`setup-vp: could not save verified sfw ${SFW_VERSION}: ${String(error)}`);
+      });
+    }
     return sfwBin;
   } catch (error) {
     await rm(sfwDir, { recursive: true, force: true });
@@ -313,6 +315,7 @@ export async function setupSfw(
     isMusl?: boolean;
     download?: typeof downloadFile;
     cacheDirectory?: string;
+    tempDirectory?: string;
   } = {},
 ): Promise<InstallCommand> {
   const env = options.env ?? process.env;
@@ -355,6 +358,7 @@ export async function setupSfw(
     asset,
     isWindows(platform) ? "sfw.exe" : "sfw",
     options.cacheDirectory || env.SETUP_VP_SFW_CACHE_DIR,
+    options.tempDirectory || tmpdir(),
     download,
     warn,
   );

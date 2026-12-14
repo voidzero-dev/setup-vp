@@ -74,6 +74,7 @@ describe("Azure lifecycle", () => {
     await runFinalize(
       {
         SETUP_VP_RUN_INSTALL: "true",
+        AGENT_TEMPDIRECTORY: "agent-temp",
         SYSTEM_DEFAULTWORKINGDIRECTORY: process.cwd(),
       },
       {
@@ -83,7 +84,8 @@ describe("Azure lifecycle", () => {
           calls.push("auth");
           return undefined;
         },
-        setupSfw: async () => {
+        setupSfw: async (_entries, options) => {
+          expect(options?.tempDirectory).toBe("agent-temp");
           calls.push("sfw");
           return { executable: "vp", sfw: false };
         },
