@@ -20,7 +20,8 @@ const workflow: {
 } = parseYaml(
   readFileSync(new URL("../../.github/workflows/gitlab-e2e.yml", import.meta.url), "utf8"),
 );
-const steps = workflow.jobs["gitlab-e2e"].steps;
+const job = workflow.jobs["gitlab-e2e"];
+const { steps } = job;
 const parameters = steps.find((step) => step.id === "parameters")!;
 const headSha = "a".repeat(40);
 const baseSha = "b".repeat(40);
@@ -45,24 +46,16 @@ function resolveParameters(overrides: Record<string, string | undefined> = {}): 
   for (const file of [output, calls]) {
     writeFileSync(file, "");
   }
-  writeFileSync(
-    join(dir, "gh"),
-    `#!/usr/bin/env bash
-set -euo pipefail
-printf '%s\\n' "$*" >> "$MOCK_GH_CALLS"
-if [ "$MOCK_GH_FAILURE" = true ] || [[ -n "$MOCK_GH_FAILURE" && "$*" == *"$MOCK_GH_FAILURE"* ]]; then exit 1; fi
-case "$*" in
-  "api repos/upstream/setup-vp/pulls/123") printf '%s\\n' "$MOCK_PR" ;;
-  *) exit 90 ;;
-esac
-`,
-    { mode: 0o755 },
-  );
-  const result = spawnSync("bash", ["-c", parameters.run], {
+  const mockGh = `gh() {
+  printf '%s\\n' "$*" >> "$MOCK_GH_CALLS"
+  if [ "$MOCK_GH_FAILURE" = true ]; then return 1; fi
+  if [ "$*" != "api repos/upstream/setup-vp/pulls/123" ]; then return 90; fi
+  printf '%s\\n' "$MOCK_PR"
+}`;
+  const result = spawnSync("bash", ["-c", `${mockGh}\n${parameters.run}`], {
     encoding: "utf8",
     env: {
       ...process.env,
-      PATH: `${dir}:${process.env.PATH}`,
       GH_TOKEN: "test-token",
       GITHUB_OUTPUT: output,
       GITHUB_REPOSITORY: "upstream/setup-vp",
@@ -92,12 +85,13 @@ esac
 describe("GitLab E2E requests", () => {
   it("runs only from main with a dedicated environment credential", () => {
     expect(Object.keys(workflow.on)).toEqual(["workflow_dispatch"]);
-    expect(workflow.on.workflow_dispatch.inputs.pull_request).toEqual(
-      expect.objectContaining({ required: false, default: "" }),
-    );
+    expect(workflow.on.workflow_dispatch.inputs.pull_request).toMatchObject({
+      required: false,
+      default: "",
+    });
     expect(Object.keys(workflow.jobs)).toEqual(["gitlab-e2e"]);
-    expect(workflow.jobs["gitlab-e2e"].if).toBe("github.ref == 'refs/heads/main'");
-    expect(workflow.jobs["gitlab-e2e"].environment).toBe("gitlab-e2e");
+    expect(job.if).toBe("github.ref == 'refs/heads/main'");
+    expect(job.environment).toBe("gitlab-e2e");
     expect(workflow.permissions).toEqual({ contents: "read", "pull-requests": "read" });
     expect(steps.every((step) => !step.uses && !step.run.includes("${{"))).toBe(true);
     expect(parameters.env).toEqual({
