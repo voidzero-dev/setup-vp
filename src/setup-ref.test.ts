@@ -53,23 +53,36 @@ function readTemplate(file: string) {
   });
 }
 
+// The script that downloads: a bootstrap file, or the inline script of a template.
+function readScript(file: string): string {
+  if (!file.endsWith(".yml")) {
+    return readSource(file);
+  }
+  const script: unknown = file.startsWith("circleci/")
+    ? readTemplate(file)[0].toJSON().commands.setup.steps[0].run.command
+    : readTemplate(file)[1].toJSON()[".setup-vp-bootstrap"].before_script[0];
+  if (typeof script !== "string") {
+    throw new TypeError(`${file} has no download script`);
+  }
+  return script;
+}
+
+// A template downloads a bootstrap script; a bootstrap script downloads the runtime bundle.
+function downloadedPayload(file: string, shell: Shell): string {
+  if (!file.endsWith(".yml")) {
+    return 'import { writeFileSync } from "node:fs"; writeFileSync(process.env.SETUP_VP_TEST_EXECUTED, "executed");';
+  }
+  return shell === "powershell"
+    ? '[IO.File]::WriteAllText($env:SETUP_VP_TEST_EXECUTED, "executed")'
+    : 'printf executed > "$SETUP_VP_TEST_EXECUTED"';
+}
+
 function runScript(file: string, shell: Shell, setupRef: string | undefined) {
   const directory = mkdtempSync(join(tmpdir(), "setup-vp-setup-ref-"));
   const download = join(directory, "download");
   const executed = join(directory, "executed");
-  const isTemplate = file.endsWith(".yml");
-  const isCircleci = file.startsWith("circleci/");
-  let source = readSource(file);
-  if (isTemplate) {
-    source = isCircleci
-      ? readTemplate(file)[0].toJSON().commands.setup.steps[0].run.command
-      : readTemplate(file)[1].toJSON()[".setup-vp-bootstrap"].before_script[0];
-  }
-  const payload = isTemplate
-    ? shell === "powershell"
-      ? '[IO.File]::WriteAllText($env:SETUP_VP_TEST_EXECUTED, "executed")'
-      : 'printf executed > "$SETUP_VP_TEST_EXECUTED"'
-    : 'import { writeFileSync } from "node:fs"; writeFileSync(process.env.SETUP_VP_TEST_EXECUTED, "executed");';
+  const source = readScript(file);
+  const payload = downloadedPayload(file, shell);
   const prelude =
     shell === "powershell"
       ? `
@@ -103,7 +116,7 @@ wget() {
     SETUP_VP_TEST_EXECUTED: executed,
     SETUP_VP_TEST_PAYLOAD: payloadPath,
   };
-  if (isCircleci) {
+  if (file.startsWith("circleci/")) {
     // circleci/bootstrap.sh stops when CircleCI did not set BASH_ENV.
     env.BASH_ENV = join(directory, "bash-env");
   }
