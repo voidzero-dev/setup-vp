@@ -227,7 +227,7 @@ describe("CircleCI finalize", () => {
     },
   );
 
-  it("restores the snapshot, reports the hit, and saves the store", async () => {
+  it("restores the snapshot and reports the hit", async () => {
     const { root, store, env } = fixture({ SETUP_VP_CACHE: "true" });
     vi.spyOn(console, "log").mockImplementation(() => {});
     writeFileSync(path.join(root, "package-lock.json"), "{}");
@@ -247,8 +247,55 @@ describe("CircleCI finalize", () => {
     expect(env.SETUP_VP_SFW_CACHE_DIR).toBe(path.join(root, ".setup-vp-cache/sfw"));
   });
 
+  it("saves the store after an install", async () => {
+    const { root, store, env } = fixture({ SETUP_VP_CACHE: "true", SETUP_VP_RUN_INSTALL: "true" });
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    writeFileSync(path.join(root, "package-lock.json"), "{}");
+    await runPrepare(env, root);
+    mkdirSync(store);
+    writeFileSync(path.join(store, "installed"), "new package");
+
+    await runFinalize(env, root);
+
+    const snapshot = path.join(root, ".setup-vp-cache", process.platform, process.arch, "npm");
+    expect(readFileSync(path.join(snapshot, "packages/installed"), "utf8")).toBe("new package");
+    expect(readFileSync(path.join(snapshot, "lock-hash"), "utf8")).toBe(
+      createHash("sha256").update("{}").digest("hex"),
+    );
+  });
+
+  // CircleCI never replaces a saved key, and the user's install runs after save_cache.
+  it.each(["false", "False", "null", "[]"])(
+    "restores without a save when run-install is %j",
+    async (runInstall) => {
+      const { root, store, env } = fixture({
+        SETUP_VP_CACHE: "true",
+        SETUP_VP_RUN_INSTALL: runInstall,
+      });
+      vi.spyOn(console, "log").mockImplementation(() => {});
+      writeFileSync(path.join(root, "package-lock.json"), "{}");
+      await runPrepare(env, root);
+      // restore_cache found a cache for another lock file through the key prefix.
+      const snapshot = path.join(root, ".setup-vp-cache", process.platform, process.arch, "npm");
+      mkdirSync(path.join(snapshot, "packages"), { recursive: true });
+      writeFileSync(path.join(snapshot, "packages/restored"), "from cache");
+      writeFileSync(path.join(snapshot, "lock-hash"), "hash of the old lock file");
+
+      await runFinalize(env, root);
+
+      expect(readFileSync(path.join(store, "restored"), "utf8")).toBe("from cache");
+      expect(readFileSync(env.BASH_ENV!, "utf8")).toContain("export SETUP_VP_CACHE_HIT='false'\n");
+      // save_cache skips a path that does not exist.
+      expect(existsSync(path.join(root, ".setup-vp-cache"))).toBe(false);
+    },
+  );
+
   it.each(["false", "0", ""])("does not save the snapshot when cache-save is %j", async (save) => {
-    const { root, store, env } = fixture({ SETUP_VP_CACHE: "1", SETUP_VP_CACHE_SAVE: save });
+    const { root, store, env } = fixture({
+      SETUP_VP_CACHE: "1",
+      SETUP_VP_CACHE_SAVE: save,
+      SETUP_VP_RUN_INSTALL: "true",
+    });
     vi.spyOn(console, "log").mockImplementation(() => {});
     writeFileSync(path.join(root, "package-lock.json"), "{}");
     await runPrepare(env, root);

@@ -214,6 +214,7 @@ export async function runPrepare(
 /**
  * Second phase: the orb runs it after restore_cache and before save_cache.
  * It restores the cache snapshot, installs dependencies, and exports the outputs.
+ * It saves the snapshot only after an install, so that a saved key holds a complete store.
  */
 export async function runFinalize(
   env: NodeJS.ProcessEnv = process.env,
@@ -256,7 +257,13 @@ export async function runFinalize(
   });
   await runInstall(runInstallEntries, projectDir, installCommand);
   if (cacheSaveEnabled) {
-    cache.save();
+    if (runInstallEntries.length > 0) {
+      cache.save();
+    } else if (cacheEnabled) {
+      // Without an install, the store is incomplete, and CircleCI never replaces a saved key.
+      // save_cache skips a path that does not exist, so setup only restores in this job.
+      rmSync(workspace.cacheRoot, { recursive: true, force: true });
+    }
   }
 
   const output = getCommandOutput("vp", ["--version"], { cwd: projectDir });

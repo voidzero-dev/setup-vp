@@ -59,7 +59,7 @@ commands:
         type: boolean
         default: false
       cache-save:
-        description: "Save the dependency cache after `vp install`; false restores without saving."
+        description: "Save the dependency cache after `vp install`; false restores without saving. Setup also restores without saving when run-install gives no install."
         type: boolean
         default: true
       cache-dependency-path:
@@ -159,6 +159,7 @@ commands:
               - << parameters.cache >>
               - << parameters.cache-save >>
           steps:
+            # Finalize deletes the path when setup runs no install. save_cache then saves nothing.
             - save_cache:
                 name: Save Vite+ dependency cache
                 key: setup-vp-v1-{{ checksum ".setup-vp/cache-scope" }}-{{ checksum ".setup-vp/cache-key" }}
