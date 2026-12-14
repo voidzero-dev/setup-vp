@@ -168,7 +168,7 @@ Publish releases as Git tags, not as an npm package. Keep `package.json.version`
 
    Keep the PR open if verification fails, is cancelled, or has no result for the current head. Fix the failure, including outdated fixtures in the dedicated GitLab or CircleCI test project when needed, then request another run. Wait for a passing result before merging. Do not defer this check until after merging or bypass it with an administrator merge.
 
-4. Update `main` and confirm that `HEAD` is the release PR's merge commit. Confirm that all three bundles in `dist/` are in sync. The working tree must stay clean after building:
+4. Update `main` and confirm that `HEAD` is the release PR's merge commit. Confirm that all four bundles in `dist/` are in sync. The working tree must stay clean after building:
 
    ```bash
    git checkout main
