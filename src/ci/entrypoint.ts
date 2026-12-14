@@ -1,6 +1,7 @@
 import { realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import type { LogFn } from "./types.js";
 
 function realPath(file: string): string {
   try {
@@ -24,7 +25,7 @@ export function matchesEntrypoint(argvPath: string | undefined, moduleUrl: strin
   return moduleUrl.startsWith("file:") && realPath(argvPath) === realPath(fileURLToPath(moduleUrl));
 }
 
-export function fail(error: unknown): never {
-  console.error(`setup-vp: ${error instanceof Error ? error.message : String(error)}`);
+export function fail(error: unknown, log: LogFn = console.error): never {
+  log(`setup-vp: ${error instanceof Error ? error.message : String(error)}`);
   process.exit(1);
 }
