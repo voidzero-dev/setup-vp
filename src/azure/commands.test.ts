@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { escapeLoggingCommandData, logError, logInfo } from "./commands.js";
 
 describe("escapeLoggingCommandData", () => {
@@ -38,22 +38,21 @@ describe("Azure logging commands", () => {
 });
 
 describe("Azure plain diagnostics", () => {
-  it.each([
-    [logInfo, "log"],
-    [logError, "error"],
-  ] as const)("neutralizes command prefixes in %s", (log, method) => {
-    const output = vi.spyOn(console, method).mockImplementation(() => {});
-    try {
-      log("Resolved Node.js version '22.23.1' from package.json");
-      log("Inline ##vso[ marker\r\n##[ formatting marker");
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
 
-      expect(output).toHaveBeenNthCalledWith(
-        1,
-        "Resolved Node.js version '22.23.1' from package.json",
-      );
-      expect(output).toHaveBeenNthCalledWith(2, "Inline # #vso[ marker\r\n# #[ formatting marker");
-    } finally {
-      output.mockRestore();
-    }
+  it.each([
+    ["log", logInfo],
+    ["error", logError],
+  ] as const)("neutralizes command prefixes in console.%s", (method, log) => {
+    const output = vi.spyOn(console, method).mockImplementation(() => {});
+    const plainMessage = "Resolved Node.js version '22.23.1' from package.json";
+
+    log(plainMessage);
+    log("Inline ##vso[ marker\r\n##[ formatting marker");
+
+    expect(output).toHaveBeenNthCalledWith(1, plainMessage);
+    expect(output).toHaveBeenNthCalledWith(2, "Inline # #vso[ marker\r\n# #[ formatting marker");
   });
 });

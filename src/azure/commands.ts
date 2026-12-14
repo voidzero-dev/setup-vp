@@ -39,11 +39,9 @@ export function logWarning(message: string): void {
   process.stdout.write(`##vso[task.logissue type=warning]${escapeLoggingCommandData(message)}\n`);
 }
 
-const LOGGING_COMMAND_PREFIX_RE = /##(?=vso\[|\[)/g;
-
 // The Azure agent scans the entire output line, including text after a log prefix.
 function escapePlainLog(message: string): string {
-  return message.replaceAll(LOGGING_COMMAND_PREFIX_RE, "# #");
+  return message.replaceAll("##vso[", "# #vso[").replaceAll("##[", "# #[");
 }
 
 export function logInfo(message: string): void {
