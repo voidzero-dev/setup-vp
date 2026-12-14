@@ -127,7 +127,7 @@ Renovate opens a PR when SocketDev publishes a new `sfw-free` release. The custo
 
 ## CircleCI End-to-End Tests
 
-The [CircleCI E2E workflow](.github/workflows/circleci-e2e.yml) starts a pipeline in a CircleCI test project and waits for the result. It accepts the same requests as the GitLab E2E workflow: the `run-e2e` label on a same-repository PR, or a manual dispatch from `main` with a reviewed commit SHA. Review the commit first, as in the [GitLab E2E procedures](#gitlab-end-to-end-tests).
+The [CircleCI E2E workflow](.github/workflows/circleci-e2e.yml) starts a pipeline in the dedicated [CircleCI test project](https://github.com/voidzero-dev/setup-vp-circleci-test) and waits for the result. It accepts the same requests as the GitLab E2E workflow: the `run-e2e` label on a same-repository PR, or a manual dispatch from `main` with a reviewed commit SHA. Review the commit first, as in the [GitLab E2E procedures](#gitlab-end-to-end-tests).
 
 ```bash
 gh workflow run circleci-e2e.yml --ref main \
@@ -162,11 +162,11 @@ Publish releases as Git tags, not as an npm package. Keep `package.json.version`
 
    Run the [required checks](#before-committing) and commit the release changes, including any updated bundles. The bootstrap and template tests compare these defaults with `package.json.version`, so an omitted update fails CI. Do not resolve `latest` at runtime or reuse the frozen `v1` tag.
 
-2. Review the release PR's current head commit, then add `run-e2e` for a same-repository PR or dispatch the full suite from `main` for a fork. Follow the [GitLab E2E procedures](#gitlab-end-to-end-tests). After any new commit, including an update from `main`, review the changes and remove and re-add the label or dispatch another run for the new SHA.
+2. Review the release PR's current head commit, then add `run-e2e` for a same-repository PR or dispatch the full suite from `main` for a fork. Follow the [GitLab E2E procedures](#gitlab-end-to-end-tests). The label also starts the CircleCI E2E workflow. For a fork, dispatch that workflow from `main` too, as in the [CircleCI E2E procedures](#circleci-end-to-end-tests). After any new commit, including an update from `main`, review the changes and remove and re-add the label or dispatch another run for the new SHA.
 
-3. Merge the release PR only after GitHub CI and the full GitLab suite pass. Check the GitLab E2E job summary: its result must be `success`, its suite must be `full`, and its tested commit must still match the PR head.
+3. Merge the release PR only after GitHub CI, the full GitLab suite, and the CircleCI E2E workflow pass. Check the GitLab E2E job summary: its result must be `success`, its suite must be `full`, and its tested commit must still match the PR head. Check the CircleCI E2E job summary: its result must be `success`, and its tested commit must still match the PR head.
 
-   Keep the PR open if verification fails, is cancelled, or has no result for the current head. Fix the failure, including outdated fixtures in the dedicated GitLab test project when needed, then request another run. Wait for a passing result before merging. Do not defer this check until after merging or bypass it with an administrator merge.
+   Keep the PR open if verification fails, is cancelled, or has no result for the current head. Fix the failure, including outdated fixtures in the dedicated GitLab or CircleCI test project when needed, then request another run. Wait for a passing result before merging. Do not defer this check until after merging or bypass it with an administrator merge.
 
 4. Update `main` and confirm that `HEAD` is the release PR's merge commit. Confirm that all three bundles in `dist/` are in sync. The working tree must stay clean after building:
 
