@@ -23,6 +23,18 @@ commands:
             echo "SETUP_VP_INSTALLED_VERSION=$SETUP_VP_INSTALLED_VERSION"
             echo "SETUP_VP_CACHE_HIT=$SETUP_VP_CACHE_HIT"
             test -n "$SETUP_VP_INSTALLED_VERSION"
+  # Give the lock file a hash that no earlier pipeline used, so that its cache key is new.
+  use-new-lock-file:
+    steps:
+      - run:
+          name: Change the lock file hash
+          command: |
+            node -e "
+              const fs = require('node:fs');
+              const lock = JSON.parse(fs.readFileSync('package-lock.json', 'utf8'));
+              lock.name = 'e2e-' + process.env.CIRCLE_WORKFLOW_ID;
+              fs.writeFileSync('package-lock.json', JSON.stringify(lock, null, 2) + '\n');
+            "
 
 jobs:
   install:
@@ -47,6 +59,45 @@ jobs:
       - run:
           name: Check the cache hit
           command: test "$SETUP_VP_CACHE_HIT" = true
+  # CircleCI never replaces a saved key, and an install step after setup runs after save_cache.
+  # So with no install in setup, setup must only restore: it saves no cache for a new lock file.
+  no-install:
+    docker:
+      - image: cimg/node:24.11
+    steps:
+      - checkout
+      - use-new-lock-file
+      - setup-vp/setup:
+          setup-ref: << pipeline.parameters.setup-ref >>
+          cache: true
+          run-install: "false"
+      - run:
+          name: Check that setup left no path for save_cache
+          command: |
+            echo "SETUP_VP_CACHE_HIT=$SETUP_VP_CACHE_HIT"
+            test "$SETUP_VP_CACHE_HIT" = false
+            test ! -e .setup-vp-cache
+      - run:
+          name: Install after setup
+          command: |
+            vp install
+            node -e "require('is-number')"
+  # This job runs after `no-install`. A cache that `no-install` saved would be an exact hit.
+  no-install-saved-nothing:
+    docker:
+      - image: cimg/node:24.11
+    steps:
+      - checkout
+      - use-new-lock-file
+      - setup-vp/setup:
+          setup-ref: << pipeline.parameters.setup-ref >>
+          cache: true
+          run-install: "false"
+      - run:
+          name: Check that the earlier job saved no cache
+          command: |
+            echo "SETUP_VP_CACHE_HIT=$SETUP_VP_CACHE_HIT"
+            test "$SETUP_VP_CACHE_HIT" = false
 
 workflows:
   e2e:
@@ -54,3 +105,6 @@ workflows:
       - install
       - cache-hit:
           requires: [install]
+      - no-install
+      - no-install-saved-nothing:
+          requires: [no-install]

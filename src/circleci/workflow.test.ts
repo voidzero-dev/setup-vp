@@ -330,13 +330,35 @@ describe("CircleCI E2E test project config", () => {
     );
     for (const job of Object.values(config.jobs)) {
       expect(job.steps).toContainEqual({
-        "setup-vp/setup": { "setup-ref": parameter, cache: true },
+        "setup-vp/setup": expect.objectContaining({ "setup-ref": parameter, cache: true }),
       });
     }
     // The cache-hit job needs the cache that the install job saved.
+    // The no-install-saved-nothing job looks for a cache that the no-install job must not save.
     expect(config.workflows.e2e.jobs).toEqual([
       "install",
       { "cache-hit": { requires: ["install"] } },
+      "no-install",
+      { "no-install-saved-nothing": { requires: ["no-install"] } },
     ]);
+  });
+
+  it("runs the jobs with no install in setup against a new cache key", () => {
+    for (const name of ["no-install", "no-install-saved-nothing"]) {
+      const steps = config.jobs[name]?.steps ?? [];
+      const setup = steps.findIndex(
+        (step) => typeof step === "object" && step !== null && "setup-vp/setup" in step,
+      );
+      expect(steps[setup]).toEqual({
+        "setup-vp/setup": {
+          "setup-ref": "<< pipeline.parameters.setup-ref >>",
+          cache: true,
+          "run-install": "false",
+        },
+      });
+      // The lock file must change before setup calculates the cache key.
+      expect(steps.indexOf("use-new-lock-file")).toBeGreaterThan(-1);
+      expect(steps.indexOf("use-new-lock-file")).toBeLessThan(setup);
+    }
   });
 });
