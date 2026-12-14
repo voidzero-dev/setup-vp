@@ -51,7 +51,11 @@ function fixture(extraEnv: NodeJS.ProcessEnv = {}) {
 // Read the exports the same way CircleCI does: Bash sources the file.
 function sourceBashEnv(file: string, names: Array<string>): Array<string> {
   const script = `. "$1"; shift; for name; do printf '%s\\0' "\${!name-<unset>}"; done`;
-  const result = spawnSync("bash", ["-c", script, "bash", file, ...names], { encoding: "utf8" });
+  const result = spawnSync("bash", ["-c", script, "bash", file, ...names], {
+    encoding: "utf8",
+    // Do not inherit the host environment: a host NODE_AUTH_TOKEN would hide the exports.
+    env: { HOME: path.dirname(file), PATH: process.env.PATH },
+  });
   expect(result.status, result.stderr).toBe(0);
   return result.stdout.split("\0").slice(0, -1);
 }
