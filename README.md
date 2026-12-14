@@ -347,6 +347,7 @@ jobs:
 | `cache`                 | Enable caching of project dependencies                                                                             | No       | `false`               |
 | `cache-toolchain`       | Cache Vite+, managed Node.js, and the selected package manager in GitHub Actions. Requires exact versions          | No       | `false`               |
 | `cache-save`            | Save enabled dependency and toolchain caches in the post action                                                    | No       | `true`                |
+| `cache-prune`           | Prune the pnpm store before saving a dependency cache restored from an older lock file                             | No       | `false`               |
 | `cache-dependency-path` | Path to lock file for cache key generation                                                                         | No       | Auto-detected         |
 | `registry-url`          | Optional registry to set up for auth. Sets the registry in `.npmrc` and reads auth from `NODE_AUTH_TOKEN`          | No       |                       |
 | `scope`                 | Optional scope for scoped registries. Falls back to repo owner for GitHub Packages                                 | No       |                       |
@@ -516,6 +517,24 @@ The dependency cache key format is: `vite-plus-{OS}-{arch}-{pm}-{lockfile-hash}`
 When `working-directory` is set, lockfile auto-detection runs in that directory.
 
 When `cache-dependency-path` points to a lock file in a subdirectory, the action resolves the package-manager cache directory from that lock file's directory.
+
+### Prune the pnpm store
+
+When the lock file changes, GitHub Actions can restore a previous pnpm store using a fallback key. The next install adds new packages, but the store can still contain packages the project no longer uses.
+
+To remove unused packages before saving, enable `cache-prune` in a job that installs all dependencies.
+
+```yaml
+with:
+  cache: true
+  cache-prune: true
+```
+
+The post action runs `vp pm cache clean` (`pnpm store prune`) only after a fallback restore with [pnpm 12.16.0 or later](https://pnpm.io/blog/releases/12.16.0#store). Earlier versions can remove packages that pnpm copied or cloned into `node_modules`.
+
+The action skips pruning on an exact hit, a cache miss, or when cache saving is disabled. It also skips pruning if it cannot confirm that the install used the restored store. If pruning fails, the action warns and still tries to save the cache.
+
+Leave `cache-prune` off for partial installs such as `--prod` or `--filter`. The action cannot detect every filtered install. Pruning can remove packages that other jobs must then download on every exact cache hit. If you set `run-install: false`, run a full install in a later step before the job ends.
 
 ### Control cache saving
 

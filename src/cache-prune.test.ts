@@ -1,0 +1,184 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { restoreCache as restore, saveCache as save } from "@actions/cache";
+import { getState, saveState, warning } from "@actions/core";
+import { exec, getExecOutput } from "@actions/exec";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { restoreCache } from "./cache-restore.js";
+import { saveCache } from "./cache-save.js";
+import type { Inputs } from "./types.js";
+
+vi.mock("@actions/cache", () => ({ restoreCache: vi.fn(), saveCache: vi.fn() }));
+vi.mock("@actions/glob", () => ({ hashFiles: async () => "new" }));
+vi.mock("@actions/core", () => ({
+  debug: vi.fn(),
+  getState: vi.fn(),
+  info: vi.fn(),
+  saveState: vi.fn(),
+  setOutput: vi.fn(),
+  warning: vi.fn(),
+}));
+vi.mock("@actions/exec", () => ({ exec: vi.fn(), getExecOutput: vi.fn() }));
+
+let root: string;
+let cwd: string;
+let store: string;
+let manifest: string;
+let inputs: Inputs;
+
+function recordInstall(storeDir: string, devDependencies = true): void {
+  const included = { dependencies: true, devDependencies, optionalDependencies: true };
+  writeFileSync(manifest, JSON.stringify({ storeDir, included }));
+}
+
+function currentManager(name: string, version: string): void {
+  vi.mocked(getExecOutput).mockResolvedValue({
+    exitCode: 0,
+    stdout: JSON.stringify({ package_manager: { name, version } }),
+    stderr: "",
+  });
+}
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  vi.stubEnv("ACTIONS_CACHE_MODE", undefined);
+  root = mkdtempSync(join(tmpdir(), "setup-vp-prune-test-"));
+  cwd = join(root, "app");
+  store = join(root, "pnpm store", "v11");
+  manifest = join(cwd, "node_modules", ".modules.yaml");
+  mkdirSync(join(cwd, "node_modules"), { recursive: true });
+  writeFileSync(join(cwd, "pnpm-lock.yaml"), "");
+  recordInstall(store);
+  inputs = {
+    version: "",
+    workingDirectory: root,
+    cacheDependencyPath: "app/pnpm-lock.yaml",
+    runInstall: [{ cwd: "app" }],
+    sfw: false,
+    cache: true,
+    cacheSave: true,
+    cachePrune: true,
+  };
+
+  // Pass the state from the real restore logic to the post action.
+  const state = new Map<string, string>();
+  vi.mocked(saveState).mockImplementation((key, value) => {
+    state.set(key, String(value));
+  });
+  vi.mocked(getState).mockImplementation((key) => state.get(key) ?? "");
+  vi.mocked(restore).mockResolvedValue("previous-key");
+  vi.mocked(save).mockResolvedValue(42);
+  vi.mocked(getExecOutput).mockResolvedValueOnce({ exitCode: 0, stdout: store, stderr: "" });
+  currentManager("pnpm", "12.16.0");
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  rmSync(root, { recursive: true, force: true });
+});
+
+describe("cache-prune", () => {
+  it("prunes only the restored store in the lock file directory before saving", async () => {
+    await restoreCache(inputs);
+    await saveCache();
+
+    expect(getExecOutput).toHaveBeenLastCalledWith("vp", ["env", "current", "--json"], {
+      cwd,
+      silent: true,
+    });
+    expect(exec).toHaveBeenCalledExactlyOnceWith(
+      "vp",
+      [
+        "pm",
+        "cache",
+        "clean",
+        "--",
+        "--store-dir",
+        store,
+        expect.stringMatching(/^--config\.cache-dir=.+/),
+      ],
+      { cwd },
+    );
+    const cacheDir = vi.mocked(exec).mock.calls[0][1]!.at(-1)!.slice("--config.cache-dir=".length);
+    expect(existsSync(cacheDir)).toBe(false);
+    expect(exec).toHaveBeenCalledBefore(vi.mocked(save));
+    expect(save).toHaveBeenCalledExactlyOnceWith([store], expect.stringMatching(/-pnpm-new$/));
+    expect(warning).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["disabled", false, "previous-key", "pnpm-lock.yaml"],
+    ["cold cache", true, undefined, "pnpm-lock.yaml"],
+    ["another manager", true, "previous-key", "package-lock.json"],
+  ] as const)("skips the version check and prune for %s", async (_, cachePrune, key, file) => {
+    writeFileSync(join(cwd, file), "");
+    vi.mocked(restore).mockResolvedValue(key);
+    await restoreCache({ ...inputs, cachePrune, cacheDependencyPath: `app/${file}` });
+    await saveCache();
+
+    expect(getExecOutput).toHaveBeenCalledOnce();
+    expect(exec).not.toHaveBeenCalled();
+    expect(save).toHaveBeenCalledOnce();
+  });
+
+  it("neither prunes nor saves an exact hit", async () => {
+    vi.mocked(restore).mockImplementation(async (_, primaryKey) => primaryKey);
+    await restoreCache(inputs);
+    await saveCache();
+    expect(getExecOutput).toHaveBeenCalledOnce();
+    expect(exec).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it("leaves the store alone when the runner only allows cache reads", async () => {
+    vi.stubEnv("ACTIONS_CACHE_MODE", "read");
+    await restoreCache(inputs);
+    await saveCache();
+    expect(getExecOutput).toHaveBeenCalledOnce();
+    expect(exec).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["pnpm", "12.15.2"],
+    ["pnpm", "12.16.0-rc.1"],
+    ["pnpm", "unknown"],
+    ["npm", "13.0.0"],
+  ])("skips cleaning when vp resolves %s %s", async (name, version) => {
+    currentManager(name, version);
+    await restoreCache(inputs);
+    await saveCache();
+    expect(exec).not.toHaveBeenCalled();
+    expect(save).toHaveBeenCalledOnce();
+  });
+
+  it.each(["missing", "different store", "production only"])(
+    "skips pruning when the installation is %s",
+    async (scenario) => {
+      await restoreCache(inputs);
+      if (scenario === "missing") {
+        rmSync(manifest);
+      } else if (scenario === "different store") {
+        recordInstall(join(root, "other-store"));
+      } else {
+        recordInstall(store, false);
+      }
+      await saveCache();
+      expect(exec).not.toHaveBeenCalled();
+      expect(save).toHaveBeenCalledOnce();
+    },
+  );
+
+  it.each(["version check", "prune"])("still saves if the %s fails", async (step) => {
+    await restoreCache(inputs);
+    const error = new Error("command failed");
+    if (step === "version check") {
+      vi.mocked(getExecOutput).mockRejectedValueOnce(error);
+    } else {
+      vi.mocked(exec).mockRejectedValueOnce(error);
+    }
+    await saveCache();
+    expect(warning).toHaveBeenCalledWith(expect.stringContaining("command failed"));
+    expect(save).toHaveBeenCalledOnce();
+  });
+});

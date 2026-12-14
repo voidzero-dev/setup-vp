@@ -4,7 +4,7 @@ import { warning, info, debug, saveState, setOutput } from "@actions/core";
 import { arch, platform } from "node:os";
 import { dirname } from "node:path";
 import type { Inputs } from "./types.js";
-import { State, Outputs } from "./types.js";
+import { LockFileType, State, Outputs } from "./types.js";
 import { detectLockFile, getCacheDirectories, getConfiguredProjectDir } from "./utils.js";
 
 export async function restoreCache(inputs: Inputs): Promise<void> {
@@ -64,6 +64,10 @@ export async function restoreCache(inputs: Inputs): Promise<void> {
   if (matchedKey) {
     info(`Cache restored from key: ${matchedKey}`);
     saveState(State.CacheMatchedKey, matchedKey);
+    // Only a fallback restore carries packages from an older lock file into a new cache.
+    if (inputs.cachePrune && lockFile.type === LockFileType.Pnpm && matchedKey !== primaryKey) {
+      saveState(State.PnpmPruneCwd, cacheCwd);
+    }
     setOutput(Outputs.CacheHit, true);
   } else {
     info("Cache not found");
