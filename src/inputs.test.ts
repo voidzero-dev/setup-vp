@@ -47,16 +47,15 @@ describe("getInputs", () => {
   });
 
   it("uses the defaults GitHub Actions supplies from action.yml", () => {
-    const action: unknown = parseYaml(
-      readFileSync(new URL("../action.yml", import.meta.url), "utf8"),
-    );
-    const defaultValue = (name: string) => stringField(action, "inputs", name, "default") ?? "";
+    const actionFile = new URL("../action.yml", import.meta.url);
+    const action: unknown = parseYaml(readFileSync(actionFile, "utf8"));
+    function defaultValue(name: string): string {
+      return stringField(action, "inputs", name, "default") ?? "";
+    }
     vi.mocked(getInput).mockImplementation(defaultValue);
     vi.mocked(getBooleanInput).mockImplementation((name) => defaultValue(name) === "true");
 
-    const inputs = getInputs();
-
-    expect(inputs).toEqual({
+    expect(getInputs()).toEqual({
       version: "",
       packageManager: undefined,
       versionFile: undefined,

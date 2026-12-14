@@ -33,18 +33,14 @@ vi.mock("@actions/exec", () => ({ exec: vi.fn(), getExecOutput: vi.fn() }));
 let root: string;
 let cwd: string;
 let store: string;
+let lockFile: string;
 let manifest: string;
 let workspaceState: string;
 let inputs: Inputs;
 
-function recordWorkspace(...projects: Array<string>): void {
-  writeFileSync(
-    workspaceState,
-    JSON.stringify({
-      filteredInstall: false,
-      projects: Object.fromEntries(projects.map((project) => [project, {}])),
-    }),
-  );
+function recordWorkspace(...paths: Array<string>): void {
+  const projects = Object.fromEntries(paths.map((path) => [path, {}]));
+  writeFileSync(workspaceState, JSON.stringify({ filteredInstall: false, projects }));
 }
 
 function recordInstall(storeDir: string, devDependencies = true): void {
@@ -52,12 +48,22 @@ function recordInstall(storeDir: string, devDependencies = true): void {
   writeFileSync(manifest, JSON.stringify({ storeDir, included }));
 }
 
-function currentManager(name: string, version: string): void {
-  vi.mocked(getExecOutput).mockResolvedValue({
-    exitCode: 0,
-    stdout: JSON.stringify({ package_manager: { name, version } }),
-    stderr: "",
-  });
+function mockVp({ cachePath = store, name = "pnpm", version = "12.16.0" } = {}): void {
+  const current = JSON.stringify({ package_manager: { name, version } });
+  vi.mocked(getExecOutput)
+    .mockReset()
+    .mockResolvedValueOnce({ exitCode: 0, stdout: cachePath, stderr: "" })
+    .mockResolvedValue({ exitCode: 0, stdout: current, stderr: "" });
+}
+
+async function restoreAndSave(overrides: Partial<Inputs> = {}): Promise<void> {
+  await restoreCache({ ...inputs, ...overrides });
+  await saveCache();
+}
+
+function expectSavedWithoutPruning(cachePath = store): void {
+  expect(exec).not.toHaveBeenCalled();
+  expect(save).toHaveBeenCalledExactlyOnceWith([cachePath], expect.any(String));
 }
 
 beforeEach(() => {
@@ -67,11 +73,13 @@ beforeEach(() => {
   cwd = join(root, "app");
   store = join(root, "app-store with spaces", "v11");
   mkdirSync(store, { recursive: true });
-  manifest = join(cwd, "node_modules", ".modules.yaml");
-  workspaceState = join(cwd, "node_modules", ".pnpm-workspace-state-v1.json");
-  mkdirSync(join(cwd, "node_modules"), { recursive: true });
+  const modules = join(cwd, "node_modules");
+  mkdirSync(modules, { recursive: true });
+  lockFile = join(cwd, "pnpm-lock.yaml");
+  manifest = join(modules, ".modules.yaml");
+  workspaceState = join(modules, ".pnpm-workspace-state-v1.json");
+  writeFileSync(lockFile, "importers:\n  .: {}\n");
   recordWorkspace(cwd);
-  writeFileSync(join(cwd, "pnpm-lock.yaml"), "importers:\n  .: {}\n");
   recordInstall(store);
   inputs = {
     version: "",
@@ -92,8 +100,7 @@ beforeEach(() => {
   vi.mocked(hashFiles).mockResolvedValue("new");
   vi.mocked(restore).mockResolvedValue("previous-key");
   vi.mocked(save).mockResolvedValue(42);
-  vi.mocked(getExecOutput).mockResolvedValueOnce({ exitCode: 0, stdout: store, stderr: "" });
-  currentManager("pnpm", "12.16.0");
+  mockVp();
 });
 
 afterEach(() => {
@@ -101,10 +108,9 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-describe("cache-prune", () => {
+describe("cache-prune after restore", () => {
   it("prunes only the restored store by default after a full install", async () => {
-    await restoreCache(inputs);
-    await saveCache();
+    await restoreAndSave();
 
     expect(getExecOutput).toHaveBeenLastCalledWith("vp", ["env", "current", "--json"], {
       cwd,
@@ -123,8 +129,9 @@ describe("cache-prune", () => {
       ],
       { cwd },
     );
-    const cacheDir = vi.mocked(exec).mock.calls[0][1]!.at(-1)!.slice("--config.cache-dir=".length);
-    expect(existsSync(cacheDir)).toBe(false);
+    const [, args] = vi.mocked(exec).mock.calls[0];
+    const cacheDirArg = args!.at(-1)!;
+    expect(existsSync(cacheDirArg.slice("--config.cache-dir=".length))).toBe(false);
     expect(exec).toHaveBeenCalledBefore(vi.mocked(save));
     expect(save).toHaveBeenCalledExactlyOnceWith([store], expect.stringMatching(/-pnpm-new$/));
     expect(warning).not.toHaveBeenCalled();
@@ -137,18 +144,15 @@ describe("cache-prune", () => {
   ] as const)("skips the version check and prune for %s", async (_, cachePrune, key, file) => {
     writeFileSync(join(cwd, file), "");
     vi.mocked(restore).mockResolvedValue(key);
-    await restoreCache({ ...inputs, cachePrune, cacheDependencyPath: `app/${file}` });
-    await saveCache();
+    await restoreAndSave({ cachePrune, cacheDependencyPath: `app/${file}` });
 
     expect(getExecOutput).toHaveBeenCalledOnce();
-    expect(exec).not.toHaveBeenCalled();
-    expect(save).toHaveBeenCalledOnce();
+    expectSavedWithoutPruning();
   });
 
   it("neither prunes nor saves an exact hit", async () => {
     vi.mocked(restore).mockImplementation(async (_, primaryKey) => primaryKey);
-    await restoreCache(inputs);
-    await saveCache();
+    await restoreAndSave();
     expect(getExecOutput).toHaveBeenCalledOnce();
     expect(exec).not.toHaveBeenCalled();
     expect(save).not.toHaveBeenCalled();
@@ -163,7 +167,7 @@ describe("cache-prune", () => {
       await saveCache();
 
       expect(hashFiles).toHaveBeenCalledTimes(2);
-      expect(hashFiles).toHaveBeenLastCalledWith(join(cwd, "pnpm-lock.yaml"));
+      expect(hashFiles).toHaveBeenLastCalledWith(lockFile);
       expect(exec).not.toHaveBeenCalled();
       expect(info).toHaveBeenCalledWith(expect.stringContaining("original cache key"));
       expect(save).toHaveBeenCalledExactlyOnceWith([store], expect.stringMatching(/-pnpm-new$/));
@@ -187,16 +191,13 @@ describe("cache-prune", () => {
     { args: ["--", "-F", "frontend"] },
     { args: ["--", "-Ffrontend"] },
   ])("skips pruning for $args even with previous full install state", async ({ args }) => {
-    await restoreCache({
-      ...inputs,
+    await restoreAndSave({
       cachePrune: true,
       runInstall: [{ cwd: "other" }, { cwd: "app", args }],
     });
-    await saveCache();
 
     expect(getExecOutput).toHaveBeenCalledOnce();
-    expect(exec).not.toHaveBeenCalled();
-    expect(save).toHaveBeenCalledOnce();
+    expectSavedWithoutPruning();
   });
 
   it("prunes after a later step completes a full install with run-install disabled", async () => {
@@ -207,32 +208,27 @@ describe("cache-prune", () => {
     expect(exec).toHaveBeenCalledOnce();
     expect(save).toHaveBeenCalledOnce();
   });
+});
 
+describe("cache-prune store and project paths", () => {
   it.each(["direct", "store symlink", "project symlink"])(
     "keeps the store inside the project intact (%s)",
     async (layout) => {
       const local = join(cwd, ".pnpm-store", "v11");
       mkdirSync(local, { recursive: true });
-      const link = join(root, "link");
+      let cachePath = local;
+      let cacheDependencyPath = inputs.cacheDependencyPath;
       if (layout === "store symlink") {
-        symlinkSync(local, link, "junction");
+        cachePath = join(root, "store-link");
+        symlinkSync(local, cachePath, "junction");
       } else if (layout === "project symlink") {
-        symlinkSync(cwd, link, "junction");
+        symlinkSync(cwd, join(root, "project-link"), "junction");
+        cacheDependencyPath = "project-link/pnpm-lock.yaml";
       }
-      const cachePath = layout === "store symlink" ? link : local;
       recordInstall(cachePath);
-      vi.mocked(getExecOutput)
-        .mockReset()
-        .mockResolvedValueOnce({ exitCode: 0, stdout: cachePath, stderr: "" });
-      currentManager("pnpm", "12.29.0");
-      await restoreCache({
-        ...inputs,
-        cacheDependencyPath:
-          layout === "project symlink" ? "link/pnpm-lock.yaml" : "app/pnpm-lock.yaml",
-      });
-      await saveCache();
-      expect(exec).not.toHaveBeenCalled();
-      expect(save).toHaveBeenCalledExactlyOnceWith([cachePath], expect.any(String));
+      mockVp({ cachePath, version: "12.29.0" });
+      await restoreAndSave({ cacheDependencyPath });
+      expectSavedWithoutPruning(cachePath);
       expect(warning).not.toHaveBeenCalled();
     },
   );
@@ -244,8 +240,7 @@ describe("cache-prune", () => {
     symlinkSync(store, storeLink, "junction");
     recordWorkspace(projectLink);
     recordInstall(storeLink);
-    await restoreCache(inputs);
-    await saveCache();
+    await restoreAndSave();
     expect(exec).toHaveBeenCalledOnce();
     expect(save).toHaveBeenCalledExactlyOnceWith([store], expect.any(String));
   });
@@ -255,33 +250,28 @@ describe("cache-prune", () => {
     async () => {
       recordWorkspace(toNamespacedPath(cwd));
       recordInstall(toNamespacedPath(store));
-      await restoreCache(inputs);
-      await saveCache();
+      await restoreAndSave();
       expect(exec).toHaveBeenCalledOnce();
     },
   );
 
   it("skips a missing project even if its path is still in the install records", async () => {
-    writeFileSync(join(cwd, "pnpm-lock.yaml"), "importers:\n  .: {}\n  missing: {}\n");
+    writeFileSync(lockFile, "importers:\n  .: {}\n  missing: {}\n");
     recordWorkspace(cwd, join(cwd, "missing"));
-    await restoreCache(inputs);
-    await saveCache();
-    expect(exec).not.toHaveBeenCalled();
+    await restoreAndSave();
+    expectSavedWithoutPruning();
     expect(info).toHaveBeenCalledWith(expect.stringContaining('project "missing"'));
     expect(warning).not.toHaveBeenCalled();
-    expect(save).toHaveBeenCalledOnce();
   });
 
   it("skips an importer that resolves outside the workspace", async () => {
     const outside = join(root, "other-project");
     mkdirSync(outside);
     symlinkSync(outside, join(cwd, "link"), "junction");
-    writeFileSync(join(cwd, "pnpm-lock.yaml"), "importers:\n  .: {}\n  link: {}\n");
+    writeFileSync(lockFile, "importers:\n  .: {}\n  link: {}\n");
     recordWorkspace(cwd, outside);
-    await restoreCache(inputs);
-    await saveCache();
-    expect(exec).not.toHaveBeenCalled();
-    expect(save).toHaveBeenCalledOnce();
+    await restoreAndSave();
+    expectSavedWithoutPruning();
   });
 
   it.each([true, false])(
@@ -305,8 +295,7 @@ describe("cache-prune", () => {
         mkdirSync(join(cwd, "apps", app), { recursive: true });
       }
       recordWorkspace(join(cwd, "apps/a"), join(cwd, sparse ? "apps/other" : "apps/b"));
-      await restoreCache({ ...inputs, cacheDependencyPath: `app/${lock}` });
-      await saveCache();
+      await restoreAndSave({ cacheDependencyPath: `app/${lock}` });
       expect(exec).toHaveBeenCalledTimes(sparse ? 0 : 1);
       expect(hashFiles).toHaveBeenLastCalledWith(join(cwd, lock));
       if (sparse) {
@@ -315,15 +304,16 @@ describe("cache-prune", () => {
       expect(save).toHaveBeenCalledOnce();
     },
   );
+});
 
+describe("cache-prune install records", () => {
   it.each(["", "importers: {}", "importers: []", "importers: {", "lockfileVersion: '9.0'"])(
     "saves without pruning if importer coverage is unknown for %j",
     async (lock) => {
       await restoreCache(inputs);
-      writeFileSync(join(cwd, "pnpm-lock.yaml"), lock);
+      writeFileSync(lockFile, lock);
       await saveCache();
-      expect(exec).not.toHaveBeenCalled();
-      expect(save).toHaveBeenCalledOnce();
+      expectSavedWithoutPruning();
     },
   );
 
@@ -333,8 +323,7 @@ describe("cache-prune", () => {
       await restoreCache({ ...inputs, runInstall: [] });
       writeFileSync(workspaceState, JSON.stringify({ filteredInstall, projects: { [cwd]: {} } }));
       await saveCache();
-      expect(exec).not.toHaveBeenCalled();
-      expect(save).toHaveBeenCalledOnce();
+      expectSavedWithoutPruning();
     },
   );
 
@@ -351,14 +340,38 @@ describe("cache-prune", () => {
       writeFileSync(workspaceState, state);
     }
     await saveCache();
-    expect(exec).not.toHaveBeenCalled();
-    expect(save).toHaveBeenCalledOnce();
+    expectSavedWithoutPruning();
   });
 
+  it("skips pruning when the install manifest is missing", async () => {
+    await restoreCache(inputs);
+    rmSync(manifest);
+    await saveCache();
+    expectSavedWithoutPruning();
+  });
+
+  it("skips pruning when pnpm installed from a different store", async () => {
+    await restoreCache(inputs);
+    const otherStore = join(root, "other-store");
+    mkdirSync(otherStore);
+    recordInstall(otherStore);
+    await saveCache();
+    expectSavedWithoutPruning();
+    expect(info).toHaveBeenCalledWith(expect.stringContaining("install used store"));
+  });
+
+  it("skips pruning after a production-only install", async () => {
+    await restoreCache(inputs);
+    recordInstall(store, false);
+    await saveCache();
+    expectSavedWithoutPruning();
+  });
+});
+
+describe("cache-prune runner and command checks", () => {
   it("leaves the store alone when the runner only allows cache reads", async () => {
     vi.stubEnv("ACTIONS_CACHE_MODE", "read");
-    await restoreCache(inputs);
-    await saveCache();
+    await restoreAndSave();
     expect(getExecOutput).toHaveBeenCalledOnce();
     expect(exec).not.toHaveBeenCalled();
   });
@@ -369,33 +382,10 @@ describe("cache-prune", () => {
     ["pnpm", "unknown"],
     ["npm", "13.0.0"],
   ])("skips cleaning when vp resolves %s %s", async (name, version) => {
-    currentManager(name, version);
-    await restoreCache(inputs);
-    await saveCache();
-    expect(exec).not.toHaveBeenCalled();
-    expect(save).toHaveBeenCalledOnce();
+    mockVp({ name, version });
+    await restoreAndSave();
+    expectSavedWithoutPruning();
   });
-
-  it.each(["missing", "different store", "production only"])(
-    "skips pruning when the installation is %s",
-    async (scenario) => {
-      await restoreCache(inputs);
-      if (scenario === "missing") {
-        rmSync(manifest);
-      } else if (scenario === "different store") {
-        mkdirSync(join(root, "other-store"));
-        recordInstall(join(root, "other-store"));
-      } else {
-        recordInstall(store, false);
-      }
-      await saveCache();
-      expect(exec).not.toHaveBeenCalled();
-      expect(save).toHaveBeenCalledOnce();
-      if (scenario === "different store") {
-        expect(info).toHaveBeenCalledWith(expect.stringContaining("install used store"));
-      }
-    },
-  );
 
   it.each(["version check", "prune"])("still saves if the %s fails", async (step) => {
     await restoreCache(inputs);

@@ -12,6 +12,12 @@ import { lastYamlDocument } from "./ci/lockfile-version.js";
 import { stringField } from "./ci/object.js";
 import { isWithin } from "./ci/project.js";
 
+interface PnpmPruneOptions {
+  store: string;
+  lockFile: string;
+  lockHash: string;
+}
+
 // pnpm 12 writes JSON to .modules.yaml. An install can override the configured
 // store with --store-dir or omit entire dependency groups, for example with --prod.
 const PnpmInstall = z.object({
@@ -58,9 +64,9 @@ function projectMismatch(
   root: string,
   projects: z.infer<typeof Projects>,
 ): string | undefined {
-  const source = readFileIfExists(lockFile);
-  const lock = PnpmLockFile.safeParse(source && lastYamlDocument(source).value);
-  const importers = lock.success ? Object.keys(lock.data.importers) : [];
+  const source = readFileIfExists(lockFile) ?? "";
+  const lock = PnpmLockFile.safeParse(lastYamlDocument(source).value).data;
+  const importers = Object.keys(lock?.importers ?? {});
   if (!importers.length) {
     return "Could not verify the projects in the lock file.";
   }
@@ -81,15 +87,15 @@ function installMismatch(lockFile: string, root: string, store: string): string 
   if (!manifest || !workspace) {
     return "Missing pnpm install records.";
   }
-  const install = PnpmInstall.safeParse(JSON.parse(manifest));
-  const state = UnfilteredWorkspace.safeParse(JSON.parse(workspace));
-  if (!install.success || !state.success) {
+  const install = PnpmInstall.safeParse(JSON.parse(manifest)).data;
+  const state = UnfilteredWorkspace.safeParse(JSON.parse(workspace)).data;
+  if (!install || !state) {
     return "Could not verify a full, unfiltered pnpm install.";
   }
-  if (realPathIfExists(install.data.storeDir) !== store) {
-    return `The install used store "${install.data.storeDir}" instead of "${store}".`;
+  if (realPathIfExists(install.storeDir) !== store) {
+    return `The install used store "${install.storeDir}" instead of "${store}".`;
   }
-  return projectMismatch(lockFile, root, state.data.projects);
+  return projectMismatch(lockFile, root, state.projects);
 }
 
 // The packageManager field can override the lock file. Other managers
@@ -104,11 +110,45 @@ async function supportsStorePrune(cwd: string): Promise<boolean> {
   return name === "pnpm" && !!version && satisfiesComparator(version, ">=12.16.0");
 }
 
-export async function prunePnpmStore(
-  lockFile: string,
-  lockHash: string,
-  store: string,
-): Promise<void> {
+async function pruneSkipReason(
+  cwd: string,
+  { store, lockFile, lockHash }: PnpmPruneOptions,
+): Promise<string | undefined> {
+  const root = realpathSync.native(cwd);
+  const storePath = realpathSync.native(store);
+  // pnpm skips project registration for a store inside the project. Pruning
+  // can then remove files that pnpm copied or cloned into node_modules.
+  if (isWithin(storePath, root)) {
+    return "The store is inside the project.";
+  }
+  if (!(await supportsStorePrune(cwd))) {
+    return "This requires pnpm 12.16.0 or later.";
+  }
+  // A job can switch dependency versions without changing the project list.
+  // Hash the original path exactly as restore did when it built the key.
+  if (!lockHash || (await hashFiles(lockFile)) !== lockHash) {
+    return "Could not match the lock file to the original cache key.";
+  }
+  return installMismatch(lockFile, root, storePath);
+}
+
+async function cleanStore(cwd: string, store: string): Promise<void> {
+  // pnpm also deletes registry metadata. Give it an empty cache directory
+  // so a self-hosted runner keeps its metadata outside the restored store.
+  const cacheDir = mkdtempSync(join(tmpdir(), "setup-vp-prune-"));
+  try {
+    info("Pruning the restored pnpm store before saving the dependency cache.");
+    await exec(
+      "vp",
+      ["pm", "cache", "clean", "--", "--store-dir", store, `--config.cache-dir=${cacheDir}`],
+      { cwd },
+    );
+  } finally {
+    rmSync(cacheDir, { recursive: true, force: true });
+  }
+}
+
+export async function prunePnpmStore(options: PnpmPruneOptions): Promise<void> {
   // @actions/cache skips the upload when the runner restricts cache writes.
   const mode = process.env.ACTIONS_CACHE_MODE?.trim().toLowerCase();
   if (mode === "read" || mode === "none") {
@@ -116,45 +156,13 @@ export async function prunePnpmStore(
   }
 
   try {
-    const cwd = dirname(lockFile);
-    const root = realpathSync.native(cwd);
-    const storePath = realpathSync.native(store);
-    // pnpm skips project registration for a store inside the project. Pruning
-    // can then remove files that pnpm copied or cloned into node_modules.
-    if (isWithin(storePath, root)) {
-      info("Skipping pnpm store prune. The store is inside the project.");
+    const cwd = dirname(options.lockFile);
+    const reason = await pruneSkipReason(cwd, options);
+    if (reason) {
+      info(`Skipping pnpm store prune. ${reason}`);
       return;
     }
-
-    if (!(await supportsStorePrune(cwd))) {
-      info("Skipping pnpm store prune. This requires pnpm 12.16.0 or later.");
-      return;
-    }
-    // A job can switch dependency versions without changing the project list.
-    // Hash the original path exactly as restore did when it built the key.
-    if (!lockHash || (await hashFiles(lockFile)) !== lockHash) {
-      info("Skipping pnpm store prune. Could not match the lock file to the original cache key.");
-      return;
-    }
-    const mismatch = installMismatch(lockFile, root, storePath);
-    if (mismatch) {
-      info(`Skipping pnpm store prune. ${mismatch}`);
-      return;
-    }
-
-    // pnpm also deletes registry metadata. Give it an empty cache directory
-    // so a self-hosted runner keeps its metadata outside the restored store.
-    const cacheDir = mkdtempSync(join(tmpdir(), "setup-vp-prune-"));
-    try {
-      info("Pruning the restored pnpm store before saving the dependency cache.");
-      await exec(
-        "vp",
-        ["pm", "cache", "clean", "--", "--store-dir", store, `--config.cache-dir=${cacheDir}`],
-        { cwd },
-      );
-    } finally {
-      rmSync(cacheDir, { recursive: true, force: true });
-    }
+    await cleanStore(cwd, options.store);
   } catch (error) {
     warning(`Failed to prune the pnpm store. Continuing with cache save. ${String(error)}`);
   }
