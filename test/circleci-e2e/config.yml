@@ -17,6 +17,8 @@ commands:
       - run:
           name: Check Vite+ in a later step
           command: |
+            test ! -e .setup-vp
+            test ! -e .setup-vp-cache
             vp --version
             node -e "require('is-number')"
             echo "setup-ref: << pipeline.parameters.setup-ref >>"
@@ -96,7 +98,7 @@ jobs:
           command: |
             echo "SETUP_VP_CACHE_HIT=$SETUP_VP_CACHE_HIT"
             test "$SETUP_VP_CACHE_HIT" = false
-            test ! -e .setup-vp-cache
+            test ! -e /tmp/setup-vp-circleci/snapshot
       - run:
           name: Install after setup
           command: |

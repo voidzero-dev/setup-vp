@@ -903,7 +903,8 @@ Later steps in the same job can use `vp` and these variables:
 
 ### CircleCI Notes
 
-- The orb writes to `$BASH_ENV`, so later steps must run in Bash to see `vp` and the variables. The setup steps create `.setup-vp/` in the job working directory. With `cache: true`, they also create `.setup-vp-cache/`, and delete it again when setup runs no install. Add both to `.gitignore` if a later step checks for a clean tree.
+- The orb writes to `$BASH_ENV`, so later steps must run in Bash to see `vp` and the variables.
+- With `cache: true`, the orb stores cache files in `/tmp/setup-vp-circleci/`. You can run `vp check` without changing `.gitignore`.
 - The cache key contains the OS, the architecture, the lock-file type, and the lock-file hash. A changed lock file restores the newest cache for the same OS, architecture, and lock-file type, then saves a new one. Without a lock file, setup continues with a warning and no dependency cache.
 - Setup saves the cache only after its own `vp install`. With `run-install: "false"`, setup restores the cache and does not save it, because CircleCI cannot replace a saved cache after a later install step.
 - For a private registry, set `registry-url` and provide `NODE_AUTH_TOKEN` through a [context](https://circleci.com/docs/guides/security/contexts/) or a project environment variable. The orb does not copy the token to `$BASH_ENV`. Without `registry-url`, existing project `.npmrc` auth entries are preserved.
