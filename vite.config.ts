@@ -95,7 +95,7 @@ export default defineConfig({
           "src/gitlab/index.ts",
           "src/circleci/index.ts",
           "src/azure/commands.ts",
-          "src/ci/{cache-snapshot,entrypoint,install-sfw,install-viteplus,node-manager,resolution,run-install}.ts",
+          "src/ci/{cache-snapshot,entrypoint,install-sfw,install-viteplus,installed-outputs,node-manager,resolution,run-install}.ts",
           "test/**/*.mjs",
         ],
         rules: { "no-console": "off" },

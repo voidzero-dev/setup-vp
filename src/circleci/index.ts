@@ -7,21 +7,16 @@ import { isCacheMetadata, prepareCacheMetadata } from "../ci/cache.js";
 import type { CacheMetadata } from "../ci/cache.js";
 import { restoreCacheSnapshot } from "../ci/cache-snapshot.js";
 import { fail, matchesEntrypoint } from "../ci/entrypoint.js";
-import { ENV_CURRENT_ARGS, readEnvCurrent } from "../ci/env-current.js";
 import { applyEnvironmentModes } from "../ci/environment-modes.js";
 import { setupSfw } from "../ci/install-sfw.js";
+import { readInstalledOutputs } from "../ci/installed-outputs.js";
 import { installVitePlus } from "../ci/install-viteplus.js";
-import { parseNodeManager } from "../ci/node-manager.js";
-import { createNodeVersionResolver } from "../ci/node-version-file.js";
-import { parsePackageManager } from "../ci/package-manager.js";
-import { getCommandOutput, run } from "../ci/process.js";
+import { run } from "../ci/process.js";
 import { resolveProjectDirectory } from "../ci/project.js";
-import { resolutionContext } from "../ci/resolution.js";
 import { parseRunInstall, runInstall } from "../ci/run-install.js";
+import { resolveSetupInputs } from "../ci/setup-inputs.js";
 import { exportShellEnv, exportShellEnvDefault, extendShellPath } from "../ci/shell-env.js";
 import type { ExportVariable } from "../ci/types.js";
-import { parseInstalledVpVersion } from "../ci/version.js";
-import { createVersionResolver } from "../ci/version-file.js";
 
 const DISABLED_CACHE_KEY = "disabled\n";
 
@@ -161,38 +156,20 @@ export async function runPrepare(
   const exportVariable = createExporter(env);
   const workspace = resolveWorkspace(env, root);
   const { projectDir } = workspace;
-  const context = resolutionContext(root);
-  const nodeManager = parseNodeManager(env.SETUP_VP_NODE_MANAGER);
-  // Validate configuration before invoking the installer.
-  parsePackageManager(env.SETUP_VP_PACKAGE_MANAGER);
-  parseRunInstall(env.SETUP_VP_RUN_INSTALL ?? "true");
-  if (nodeManager === false && (env.SETUP_VP_NODE_VERSION || env.SETUP_VP_NODE_VERSION_FILE)) {
-    throw new Error("node-version and node-version-file cannot be used with node-manager: false");
-  }
-  let nodeVersion = createNodeVersionResolver(context).resolveNodeVersionInput(
-    {
-      nodeVersion: env.SETUP_VP_NODE_VERSION,
-      nodeVersionFile: env.SETUP_VP_NODE_VERSION_FILE,
-    },
-    projectDir,
-  );
-  const version = createVersionResolver(context).resolveVitePlusVersion(
-    {
-      version: env.SETUP_VP_VERSION,
-      versionFile: env.SETUP_VP_VERSION_FILE,
-      cacheDependencyPath: env.SETUP_VP_CACHE_DEPENDENCY_PATH,
-    },
-    projectDir,
-  );
+  const {
+    nodeManager,
+    version,
+    nodeVersion: requestedNodeVersion,
+  } = resolveSetupInputs(env, root, projectDir);
 
-  nodeVersion =
+  const nodeVersion =
     (await installVitePlus(version, {
       env,
       projectDir,
-      nodeVersion,
+      nodeVersion: requestedNodeVersion,
       nodeManager,
       exportPath: (value) => exportVariable("PATH", value),
-    })) ?? nodeVersion;
+    })) ?? requestedNodeVersion;
 
   applyEnvironmentModes(env);
   if (nodeVersion) {
@@ -264,25 +241,7 @@ export async function runFinalize(
     }
   }
 
-  const output = getCommandOutput("vp", ["--version"], { cwd: projectDir });
-  if (!output) {
-    throw new Error(
-      "Failed to verify Vite+ installation: vp --version failed or returned no output.",
-    );
-  }
-  console.log(output);
-  const current = await readEnvCurrent(
-    output,
-    () => getCommandOutput("vp", ENV_CURRENT_ARGS, { cwd: projectDir }),
-    console.warn,
-  );
-  const outputs = {
-    SETUP_VP_INSTALLED_VERSION: parseInstalledVpVersion(output),
-    SETUP_VP_CACHE_HIT: String(cache.hit),
-    SETUP_VP_INSTALLED_NODE_VERSION: current.nodeVersion,
-    SETUP_VP_PACKAGE_MANAGER_NAME: current.packageManager,
-    SETUP_VP_PACKAGE_MANAGER_VERSION: current.packageManagerVersion,
-  };
+  const outputs = await readInstalledOutputs(projectDir, cache.hit);
   for (const [name, value] of Object.entries(outputs)) {
     exportVariable(name, value);
   }

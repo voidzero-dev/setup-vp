@@ -1,22 +1,16 @@
 import { copyFileSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fail, matchesEntrypoint } from "../ci/entrypoint.js";
-import { createVersionResolver } from "../ci/version-file.js";
-import { createNodeVersionResolver } from "../ci/node-version-file.js";
-import { resolutionContext } from "../ci/resolution.js";
 import { installVitePlus } from "../ci/install-viteplus.js";
 import { isCacheMetadata, prepareCacheMetadata } from "../ci/cache.js";
 import type { CacheMetadata } from "../ci/cache.js";
 import { restoreCacheSnapshot } from "../ci/cache-snapshot.js";
-import { parseInstalledVpVersion } from "../ci/version.js";
-import { ENV_CURRENT_ARGS, readEnvCurrent } from "../ci/env-current.js";
-import { parsePackageManager } from "../ci/package-manager.js";
-import { getCommandOutput } from "../ci/process.js";
-import { parseNodeManager } from "../ci/node-manager.js";
+import { readInstalledOutputs } from "../ci/installed-outputs.js";
+import { resolveSetupInputs } from "../ci/setup-inputs.js";
 import { applyEnvironmentModes } from "../ci/environment-modes.js";
 import { configureAuth } from "./auth.js";
 import { setupSfw } from "./install-sfw.js";
-import { parseRunInstall, runInstall } from "./run-install.js";
+import { runInstall } from "./run-install.js";
 import { exportShellEnv, run } from "./shell.js";
 import { resolveProjectDir } from "./utils.js";
 
@@ -49,38 +43,21 @@ export async function main(phase = "setup"): Promise<void> {
   // An opt-out or failed setup must not reuse state from a previous shell-runner job.
   rmSync(cacheStateFile, { force: true });
   rmSync(outputsFile, { force: true });
-  const context = resolutionContext(workspaceRoot);
-  const nodeManager = parseNodeManager(env.SETUP_VP_NODE_MANAGER);
-  // Validate configuration before invoking the installer.
-  parsePackageManager(env.SETUP_VP_PACKAGE_MANAGER);
-  const runInstallEntries = parseRunInstall(env.SETUP_VP_RUN_INSTALL ?? "true");
-  if (nodeManager === false && (env.SETUP_VP_NODE_VERSION || env.SETUP_VP_NODE_VERSION_FILE)) {
-    throw new Error("node-version and node-version-file cannot be used with node-manager: false");
-  }
-  let nodeVersion = createNodeVersionResolver(context).resolveNodeVersionInput(
-    {
-      nodeVersion: env.SETUP_VP_NODE_VERSION,
-      nodeVersionFile: env.SETUP_VP_NODE_VERSION_FILE,
-    },
-    projectDir,
-  );
-  const version = createVersionResolver(context).resolveVitePlusVersion(
-    {
-      version: env.SETUP_VP_VERSION,
-      versionFile: env.SETUP_VP_VERSION_FILE,
-      cacheDependencyPath: env.SETUP_VP_CACHE_DEPENDENCY_PATH,
-    },
-    projectDir,
-  );
+  const {
+    nodeManager,
+    version,
+    runInstallEntries,
+    nodeVersion: requestedNodeVersion,
+  } = resolveSetupInputs(env, workspaceRoot, projectDir);
 
-  nodeVersion =
+  const nodeVersion =
     (await installVitePlus(version, {
       env,
       projectDir,
-      nodeVersion,
+      nodeVersion: requestedNodeVersion,
       nodeManager,
       exportPath: (value) => exportShellEnv("PATH", value),
-    })) ?? nodeVersion;
+    })) ?? requestedNodeVersion;
 
   applyEnvironmentModes();
   if (nodeVersion) {
@@ -115,25 +92,7 @@ export async function main(phase = "setup"): Promise<void> {
     cache.save();
   }
 
-  const output = getCommandOutput("vp", ["--version"], { cwd: projectDir });
-  if (!output) {
-    throw new Error(
-      "Failed to verify Vite+ installation: vp --version failed or returned no output.",
-    );
-  }
-  console.log(output);
-  const current = await readEnvCurrent(
-    output,
-    () => getCommandOutput("vp", ENV_CURRENT_ARGS, { cwd: projectDir }),
-    console.warn,
-  );
-  const outputs = {
-    SETUP_VP_INSTALLED_VERSION: parseInstalledVpVersion(output),
-    SETUP_VP_CACHE_HIT: String(cache.hit),
-    SETUP_VP_INSTALLED_NODE_VERSION: current.nodeVersion,
-    SETUP_VP_PACKAGE_MANAGER_NAME: current.packageManager,
-    SETUP_VP_PACKAGE_MANAGER_VERSION: current.packageManagerVersion,
-  };
+  const outputs = await readInstalledOutputs(projectDir, cache.hit);
   for (const [name, value] of Object.entries(outputs)) {
     env[name] = value;
     exportShellEnv(name, value);
