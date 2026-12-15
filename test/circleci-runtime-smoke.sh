@@ -14,8 +14,10 @@ cp "$bundle" "$runtime_dir/index.mjs"
 project="$work/project"
 storage="$work/cache-storage"
 export SETUP_VP_CIRCLECI_TEMP="$work"
-state="$work/setup-vp-circleci"
-snapshot="$state/snapshot"
+state_dir="$SETUP_VP_CIRCLECI_TEMP/setup-vp-circleci"
+scope_file="$state_dir/cache-scope"
+key_file="$state_dir/cache-key"
+snapshot="$state_dir/snapshot"
 mkdir "$project" "$storage"
 cd "$project"
 
@@ -35,8 +37,8 @@ step() {
 # restore_cache: use the exact key, or else the newest key with the same scope.
 restore_cache() {
   local scope entry
-  scope="$(cat "$state/cache-scope")"
-  entry="$storage/$scope-$(cat "$state/cache-key")"
+  scope="$(cat "$scope_file")"
+  entry="$storage/$scope-$(cat "$key_file")"
   if [[ ! -d "$entry" ]]; then
     entry="$(ls -td "$storage/$scope-"* 2>/dev/null | head -n 1 || true)"
   fi
@@ -48,7 +50,7 @@ restore_cache() {
 # save_cache: CircleCI skips a path that does not exist, and never replaces a saved key.
 save_cache() {
   local entry
-  entry="$storage/$(cat "$state/cache-scope")-$(cat "$state/cache-key")"
+  entry="$storage/$(cat "$scope_file")-$(cat "$key_file")"
   if [[ -d "$snapshot" && ! -e "$entry" ]]; then
     cp -R "$snapshot" "$entry"
   fi
@@ -64,14 +66,14 @@ run_job() {
   : > "$BASH_ENV"
   export npm_config_cache="$work/npm-cache-$name"
   export SETUP_VP_RUN_INSTALL="$run_install"
-  rm -rf node_modules "$state"
+  rm -rf node_modules "$state_dir"
 
   step "node '$runtime_dir/index.mjs' prepare"
-  if [[ ! -s "$state/cache-scope" || ! -s "$state/cache-key" ]]; then
+  if [[ ! -s "$scope_file" || ! -s "$key_file" ]]; then
     echo "The prepare phase did not write the cache key files." >&2
     return 1
   fi
-  if grep -qx disabled "$state/cache-key"; then
+  if grep -qx disabled "$key_file"; then
     echo "The cache key is disabled." >&2
     return 1
   fi

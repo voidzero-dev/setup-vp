@@ -70,9 +70,9 @@ describe("CircleCI orb", () => {
     const expected = Object.fromEntries(
       Object.keys(parameters).map((name) => [environmentName(name), `<< parameters.${name} >>`]),
     );
-    const environment = { ...expected, SETUP_VP_CIRCLECI_TEMP: "/tmp" };
-    expect(prepareRun.environment).toEqual(environment);
-    expect(finalizeRun.environment).toEqual(environment);
+    expected.SETUP_VP_CIRCLECI_TEMP = "/tmp";
+    expect(prepareRun.environment).toEqual(expected);
+    expect(finalizeRun.environment).toEqual(expected);
   });
 
   it("keeps parameters out of shell source", () => {
@@ -81,8 +81,8 @@ describe("CircleCI orb", () => {
   });
 
   it("uses the same generated key files to restore and to save the cache", () => {
-    const exact =
-      'setup-vp-v2-{{ checksum "/tmp/setup-vp-circleci/cache-scope" }}-{{ checksum "/tmp/setup-vp-circleci/cache-key" }}';
+    const fallback = 'setup-vp-v2-{{ checksum "/tmp/setup-vp-circleci/cache-scope" }}-';
+    const exact = fallback + '{{ checksum "/tmp/setup-vp-circleci/cache-key" }}';
     expect(restore).toEqual({
       when: {
         condition: "<< parameters.cache >>",
@@ -90,7 +90,7 @@ describe("CircleCI orb", () => {
           {
             restore_cache: {
               name: "Restore Vite+ dependency cache",
-              keys: [exact, 'setup-vp-v2-{{ checksum "/tmp/setup-vp-circleci/cache-scope" }}-'],
+              keys: [exact, fallback],
             },
           },
         ],

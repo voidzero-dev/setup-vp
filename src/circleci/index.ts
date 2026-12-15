@@ -31,32 +31,28 @@ const DISABLED_CACHE_KEY = "disabled\n";
 const AUTH_PLACEHOLDER_RE = /^X{5}(?:-X{5}){3}$/;
 
 interface Workspace {
-  stateDir: string;
   projectDir: string;
+  cacheEnabled: boolean;
+  stateDir: string;
   cacheRoot: string;
   cacheStateFile: string;
-  cacheScopeFile: string;
-  cacheKeyFile: string;
 }
 
 function resolveWorkspace(env: NodeJS.ProcessEnv, root: string): Workspace {
-  // CircleCI uses /tmp for stable cache paths. On macOS it links to /private/tmp.
-  // Resolve only this root so sfw still checks for links inside the snapshot.
+  const cacheEnabled = isEnabled(env.SETUP_VP_CACHE);
   const tempRoot = env.SETUP_VP_CIRCLECI_TEMP || tmpdir();
-  const stateDir = path.join(
-    isEnabled(env.SETUP_VP_CACHE) ? realpathSync(tempRoot) : tempRoot,
-    "setup-vp-circleci",
-  );
+  // On macOS /tmp links to /private/tmp. Resolve only the root so sfw still
+  // checks for links inside the snapshot.
+  const stateDir = path.join(cacheEnabled ? realpathSync(tempRoot) : tempRoot, "setup-vp-circleci");
   return {
-    stateDir,
     projectDir: resolveProjectDirectory({
       workingDirectory: env.SETUP_VP_WORKING_DIRECTORY || ".",
       workspaceRoot: root,
     }),
+    cacheEnabled,
+    stateDir,
     cacheRoot: path.join(stateDir, "snapshot"),
     cacheStateFile: path.join(stateDir, "cache-state.json"),
-    cacheScopeFile: path.join(stateDir, "cache-scope"),
-    cacheKeyFile: path.join(stateDir, "cache-key"),
   };
 }
 
@@ -117,21 +113,28 @@ function addedPathEntries(
   };
 }
 
-function writeCacheKeys(workspace: Workspace, metadata: CacheMetadata): void {
+function prepareCache(workspace: Workspace, cacheDependencyPath: string | undefined): void {
+  const { projectDir, stateDir, cacheRoot, cacheStateFile } = workspace;
+  const metadata = prepareCacheMetadata({
+    projectDir,
+    cacheDependencyPath,
+    logWarning: console.warn,
+  });
+  // CircleCI still reads both key files when no lockfile or store is available.
   let scope = DISABLED_CACHE_KEY;
   let key = DISABLED_CACHE_KEY;
   if (metadata.ready && metadata.lockFile && metadata.lockType) {
     scope = `${process.platform}-${process.arch}-${metadata.lockType}\n`;
     key = `${createHash("sha256").update(readFileSync(metadata.lockFile)).digest("hex")}\n`;
   }
+
+  mkdirSync(stateDir, { recursive: true, mode: 0o700 });
   // A second setup in the same job must start without the previous snapshot.
-  mkdirSync(workspace.stateDir, { recursive: true, mode: 0o700 });
-  rmSync(workspace.cacheRoot, { recursive: true, force: true });
-  // The cache steps cannot be skipped at runtime, so the key files must always exist.
-  writeFileSync(workspace.cacheScopeFile, scope);
-  writeFileSync(workspace.cacheKeyFile, key);
-  writeFileSync(workspace.cacheStateFile, JSON.stringify(metadata), { mode: 0o600 });
-  mkdirSync(workspace.cacheRoot, { recursive: true });
+  rmSync(cacheRoot, { recursive: true, force: true });
+  writeFileSync(path.join(stateDir, "cache-scope"), scope);
+  writeFileSync(path.join(stateDir, "cache-key"), key);
+  writeFileSync(cacheStateFile, JSON.stringify(metadata), { mode: 0o600 });
+  mkdirSync(cacheRoot, { recursive: true });
 }
 
 function readCacheState(file: string): CacheMetadata {
@@ -202,15 +205,8 @@ export async function runPrepare(
   // Finalize must use the resolved version, including pins from files or lockfiles.
   exportVariable("SETUP_VP_RESOLVED_VERSION", version);
 
-  if (isEnabled(env.SETUP_VP_CACHE)) {
-    writeCacheKeys(
-      workspace,
-      prepareCacheMetadata({
-        projectDir,
-        cacheDependencyPath: env.SETUP_VP_CACHE_DEPENDENCY_PATH,
-        logWarning: console.warn,
-      }),
-    );
+  if (workspace.cacheEnabled) {
+    prepareCache(workspace, env.SETUP_VP_CACHE_DEPENDENCY_PATH);
   }
 }
 
@@ -225,7 +221,7 @@ export async function runFinalize(
 ): Promise<void> {
   const exportVariable = createExporter(env);
   const workspace = resolveWorkspace(env, root);
-  const { projectDir } = workspace;
+  const { projectDir, cacheEnabled } = workspace;
   const runInstallEntries = parseRunInstall(env.SETUP_VP_RUN_INSTALL ?? "true");
 
   configureAuth(
@@ -242,7 +238,6 @@ export async function runFinalize(
     projectDir,
   );
 
-  const cacheEnabled = isEnabled(env.SETUP_VP_CACHE);
   const cacheSaveEnabled = isEnabled(env.SETUP_VP_CACHE_SAVE ?? "true");
   if (cacheEnabled) {
     env.SETUP_VP_SFW_CACHE_DIR = path.join(workspace.cacheRoot, "sfw");

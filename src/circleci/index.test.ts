@@ -13,8 +13,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import { setupSfw } from "../ci/install-sfw.js";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { installVitePlus } from "../ci/install-viteplus.js";
 import { getCommandOutput, run } from "../ci/process.js";
 import { runFinalize, runPrepare } from "./index.js";
@@ -26,29 +25,33 @@ vi.mock("../ci/process.js", () => ({
   runWithOutput: vi.fn(async () => ({ exitCode: 0, stdout: "", stderr: "" })),
 }));
 vi.mock("../ci/install-viteplus.js", () => ({ installVitePlus: vi.fn(async () => {}) }));
-vi.mock("../ci/install-sfw.js", { spy: true });
-vi.mock("../ci/sfw-release-digests.js", () => ({
-  getSfwAssetDigest: () => createHash("sha256").update("binary").digest("hex"),
-}));
 
-const directories: Array<string> = [];
 afterEach(() => {
   vi.clearAllMocks();
   vi.restoreAllMocks();
-  for (const dir of directories.splice(0)) {
-    rmSync(dir, { recursive: true, force: true });
-  }
 });
 
-function fixture(extraEnv: NodeJS.ProcessEnv = {}) {
-  const job = realpathSync(mkdtempSync(path.join(tmpdir(), "setup-vp-circleci-")));
-  directories.push(job);
-  const root = path.join(job, "project");
+interface Job {
+  root: string;
+  temp: string;
+  store: string;
+  bashEnv: string;
+  env: NodeJS.ProcessEnv;
+  stateDir: string;
+  cacheRoot: string;
+  npmSnapshot: string;
+}
+
+function fixture(extraEnv: NodeJS.ProcessEnv = {}): Job {
+  const jobDir = realpathSync(mkdtempSync(path.join(tmpdir(), "setup-vp-circleci-")));
+  onTestFinished(() => rmSync(jobDir, { recursive: true, force: true }));
+  const root = path.join(jobDir, "project");
+  const temp = path.join(jobDir, "tmp");
   mkdirSync(root);
-  const temp = path.join(job, "tmp");
   mkdirSync(temp);
   const stateDir = path.join(temp, "setup-vp-circleci");
   const cacheRoot = path.join(stateDir, "snapshot");
+  const npmSnapshot = path.join(cacheRoot, process.platform, process.arch, "npm");
   const store = path.join(root, "store");
   const bashEnv = path.join(root, "bash.env");
   writeFileSync(path.join(root, "package.json"), JSON.stringify({ name: "fixture" }));
@@ -67,7 +70,22 @@ function fixture(extraEnv: NodeJS.ProcessEnv = {}) {
     SETUP_VP_RUN_INSTALL: "false",
     ...extraEnv,
   };
-  return { temp, root, store, bashEnv, env, stateDir, cacheRoot };
+  return { root, temp, store, bashEnv, env, stateDir, cacheRoot, npmSnapshot };
+}
+
+const npmLockfile = "{}";
+const npmLockHash = createHash("sha256").update(npmLockfile).digest("hex");
+
+function cachedNpmJob(extraEnv: NodeJS.ProcessEnv = {}): Job {
+  const job = fixture({ SETUP_VP_CACHE: "true", ...extraEnv });
+  writeFileSync(path.join(job.root, "package-lock.json"), npmLockfile);
+  return job;
+}
+
+function seedNpmSnapshot(directory: string, lockHash: string): void {
+  mkdirSync(path.join(directory, "packages"), { recursive: true });
+  writeFileSync(path.join(directory, "packages", "restored"), "from cache");
+  writeFileSync(path.join(directory, "lock-hash"), lockHash);
 }
 
 // Read the exports the same way CircleCI does: Bash sources the file.
@@ -184,8 +202,7 @@ describe("CircleCI prepare", () => {
   });
 
   it("starts with a fresh snapshot without changing files in the checkout", async () => {
-    const { root, env, cacheRoot } = fixture({ SETUP_VP_CACHE: "true" });
-    writeFileSync(path.join(root, "package-lock.json"), "{}");
+    const { root, env, cacheRoot } = cachedNpmJob();
     const file = path.join(root, ".setup-vp", "cache-state.json");
     mkdirSync(path.dirname(file));
     writeFileSync(file, "project data");
@@ -259,57 +276,47 @@ describe("CircleCI finalize", () => {
   );
 
   it("restores the snapshot and reports the hit", async () => {
-    const { root, store, env, cacheRoot } = fixture({ SETUP_VP_CACHE: "true" });
+    const job = cachedNpmJob();
     vi.spyOn(console, "log").mockImplementation(() => {});
-    writeFileSync(path.join(root, "package-lock.json"), "{}");
-    await runPrepare(env, root);
-    const snapshot = path.join(cacheRoot, process.platform, process.arch, "npm");
-    mkdirSync(path.join(snapshot, "packages"), { recursive: true });
-    writeFileSync(path.join(snapshot, "packages/restored"), "from cache");
-    writeFileSync(
-      path.join(snapshot, "lock-hash"),
-      createHash("sha256").update("{}").digest("hex"),
-    );
+    await runPrepare(job.env, job.root);
+    seedNpmSnapshot(job.npmSnapshot, npmLockHash);
 
-    await runFinalize(env, root);
+    await runFinalize(job.env, job.root);
 
-    expect(readFileSync(path.join(store, "restored"), "utf8")).toBe("from cache");
-    expect(readFileSync(env.BASH_ENV!, "utf8")).toContain("export SETUP_VP_CACHE_HIT='true'\n");
-    expect(env.SETUP_VP_SFW_CACHE_DIR).toBe(path.join(cacheRoot, "sfw"));
+    expect(readFileSync(path.join(job.store, "restored"), "utf8")).toBe("from cache");
+    expect(readFileSync(job.bashEnv, "utf8")).toContain("export SETUP_VP_CACHE_HIT='true'\n");
+    expect(job.env.SETUP_VP_SFW_CACHE_DIR).toBe(path.join(job.cacheRoot, "sfw"));
   });
 
   it("reuses sfw across jobs when the temporary root is a symlink", async () => {
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
     const download = vi.fn(async (_url: string, file: string) => writeFileSync(file, "binary"));
-    const actual = await vi.importActual<{ setupSfw: typeof setupSfw }>("../ci/install-sfw.js");
+    const digests = await import("../ci/sfw-release-digests.js");
+    vi.spyOn(digests, "getSfwAssetDigest").mockReturnValue(
+      createHash("sha256").update("binary").digest("hex"),
+    );
+    const sfw = await import("../ci/install-sfw.js");
+    const { setupSfw } = sfw;
+    const macOS = { platform: "darwin", arch: "arm64", download } as const;
+    const setup = vi.spyOn(sfw, "setupSfw");
 
-    async function runJob(savedSnapshot?: string) {
-      const { temp, root, store, env, bashEnv, cacheRoot } = fixture({
-        SETUP_VP_CACHE: "true",
-        SETUP_VP_RUN_INSTALL: "true",
-        SETUP_VP_SFW: "true",
-      });
+    async function runJob(savedSnapshot?: string): Promise<Job> {
+      const job = cachedNpmJob({ SETUP_VP_RUN_INSTALL: "true", SETUP_VP_SFW: "true" });
       // On macOS, /tmp points to /private/tmp.
-      const link = path.join(path.dirname(temp), "linked-tmp");
-      symlinkSync(temp, link, process.platform === "win32" ? "junction" : "dir");
-      env.SETUP_VP_CIRCLECI_TEMP = link;
-      writeFileSync(path.join(root, "package-lock.json"), "{}");
-      mkdirSync(store);
-      await runPrepare(env, root);
-      if (savedSnapshot) {
-        cpSync(savedSnapshot, cacheRoot, { recursive: true });
-      }
-      vi.mocked(setupSfw).mockImplementationOnce((entries, options) =>
-        actual.setupSfw(entries, {
-          ...options,
-          platform: "darwin",
-          arch: "arm64",
-          download,
-          tempDirectory: temp,
-        }),
+      const link = path.join(path.dirname(job.temp), "linked-tmp");
+      symlinkSync(job.temp, link, process.platform === "win32" ? "junction" : "dir");
+      job.env.SETUP_VP_CIRCLECI_TEMP = link;
+      mkdirSync(job.store);
+      setup.mockImplementationOnce((entries, options) =>
+        setupSfw(entries, { ...options, ...macOS, tempDirectory: job.temp }),
       );
-      await runFinalize(env, root);
-      return { cacheRoot, bashEnv };
+
+      await runPrepare(job.env, job.root);
+      if (savedSnapshot) {
+        cpSync(savedSnapshot, job.cacheRoot, { recursive: true });
+      }
+      await runFinalize(job.env, job.root);
+      return job;
     }
 
     const first = await runJob();
@@ -320,12 +327,8 @@ describe("CircleCI finalize", () => {
   });
 
   it("saves the store after an install", async () => {
-    const { root, store, env, cacheRoot } = fixture({
-      SETUP_VP_CACHE: "true",
-      SETUP_VP_RUN_INSTALL: "true",
-    });
+    const { root, store, env, npmSnapshot } = cachedNpmJob({ SETUP_VP_RUN_INSTALL: "true" });
     vi.spyOn(console, "log").mockImplementation(() => {});
-    writeFileSync(path.join(root, "package-lock.json"), "{}");
     await runPrepare(env, root);
     mkdirSync(store);
     writeFileSync(path.join(store, "installed"), "new package");
@@ -334,47 +337,36 @@ describe("CircleCI finalize", () => {
 
     expect(existsSync(path.join(root, ".setup-vp"))).toBe(false);
     expect(existsSync(path.join(root, ".setup-vp-cache"))).toBe(false);
-    const snapshot = path.join(cacheRoot, process.platform, process.arch, "npm");
-    expect(readFileSync(path.join(snapshot, "packages/installed"), "utf8")).toBe("new package");
-    expect(readFileSync(path.join(snapshot, "lock-hash"), "utf8")).toBe(
-      createHash("sha256").update("{}").digest("hex"),
-    );
+    expect(readFileSync(path.join(npmSnapshot, "packages/installed"), "utf8")).toBe("new package");
+    expect(readFileSync(path.join(npmSnapshot, "lock-hash"), "utf8")).toBe(npmLockHash);
   });
 
   // CircleCI never replaces a saved key, and the user's install runs after save_cache.
   it.each(["false", "False", "null", "[]"])(
     "restores without a save when run-install is %j",
     async (runInstall) => {
-      const { root, store, env, cacheRoot } = fixture({
-        SETUP_VP_CACHE: "true",
-        SETUP_VP_RUN_INSTALL: runInstall,
-      });
+      const job = cachedNpmJob({ SETUP_VP_RUN_INSTALL: runInstall });
       vi.spyOn(console, "log").mockImplementation(() => {});
-      writeFileSync(path.join(root, "package-lock.json"), "{}");
-      await runPrepare(env, root);
+      await runPrepare(job.env, job.root);
       // restore_cache found a cache for another lock file through the key prefix.
-      const snapshot = path.join(cacheRoot, process.platform, process.arch, "npm");
-      mkdirSync(path.join(snapshot, "packages"), { recursive: true });
-      writeFileSync(path.join(snapshot, "packages/restored"), "from cache");
-      writeFileSync(path.join(snapshot, "lock-hash"), "hash of the old lock file");
+      seedNpmSnapshot(job.npmSnapshot, "hash of the old lock file");
 
-      await runFinalize(env, root);
+      await runFinalize(job.env, job.root);
 
-      expect(readFileSync(path.join(store, "restored"), "utf8")).toBe("from cache");
-      expect(readFileSync(env.BASH_ENV!, "utf8")).toContain("export SETUP_VP_CACHE_HIT='false'\n");
+      expect(readFileSync(path.join(job.store, "restored"), "utf8")).toBe("from cache");
+      expect(readFileSync(job.bashEnv, "utf8")).toContain("export SETUP_VP_CACHE_HIT='false'\n");
       // save_cache skips a path that does not exist.
-      expect(existsSync(cacheRoot)).toBe(false);
+      expect(existsSync(job.cacheRoot)).toBe(false);
     },
   );
 
   it.each(["false", "0", ""])("does not save the snapshot when cache-save is %j", async (save) => {
-    const { root, store, env, cacheRoot } = fixture({
+    const { root, store, env, cacheRoot } = cachedNpmJob({
       SETUP_VP_CACHE: "1",
       SETUP_VP_CACHE_SAVE: save,
       SETUP_VP_RUN_INSTALL: "true",
     });
     vi.spyOn(console, "log").mockImplementation(() => {});
-    writeFileSync(path.join(root, "package-lock.json"), "{}");
     await runPrepare(env, root);
     mkdirSync(store);
     writeFileSync(path.join(store, "installed"), "new package");
