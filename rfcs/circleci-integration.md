@@ -67,13 +67,13 @@ An orb cannot read its own URL. The orb therefore needs a `setup-ref` parameter 
 
 ### Execution Flow
 
-The `setup` command has two runtime phases with native cache steps between them. This follows the Azure prepare and finalize phases.
+The `setup` command uses the same prepare and finalize phases as Azure. CircleCI restores the cache before finalize and saves it afterward.
 
 ```text
-run: setup-vp prepare        install Vite+, select Node.js, auth, write cache key files
-restore_cache                (when cache) restore .setup-vp-cache/
-run: setup-vp finalize       restore snapshot, sfw, vp install, save snapshot after an install, outputs
-save_cache                   (when cache and cache-save) save .setup-vp-cache/ if it exists
+run: setup-vp prepare        install Vite+, select Node.js, write cache key files
+restore_cache                (when cache) restore /tmp/setup-vp-circleci/snapshot/
+run: setup-vp finalize       configure auth, restore snapshot, run vp install with optional sfw, update snapshot, export outputs
+save_cache                   (when cache and cache-save) save /tmp/setup-vp-circleci/snapshot/ if it exists
 ```
 
 ![setup-vp CircleCI orb runtime flow](./assets/circleci-runtime-flow.svg)
@@ -140,23 +140,26 @@ Outputs are exported to `$BASH_ENV` with the GitLab names: `SETUP_VP_INSTALLED_V
 
 ## Cache Design
 
-`save_cache` and `restore_cache` paths and keys are compile-time values. CircleCI does not expand environment variables in them, and paths cannot use globs ([caching](https://circleci.com/docs/guides/optimize/caching/)). The package-manager cache directory and the lockfile are known only at runtime. The design therefore uses:
+CircleCI requires fixed cache paths and key templates. It does not expand environment variables in them or allow globs in paths ([caching](https://circleci.com/docs/guides/optimize/caching/)). The runtime discovers the lockfile and package-manager cache directory during setup.
 
-- **A fixed path.** The orb caches `.setup-vp-cache/` in the job working directory. The runtime copies data between this directory and `vp pm cache dir` with the GitLab snapshot logic (`src/ci/cache-snapshot.ts`).
-- **Key files.** Prepare writes `.setup-vp/cache-scope` (OS, architecture, lock type) and `.setup-vp/cache-key` (lockfile hash).
+The orb keeps its files under `/tmp/setup-vp-circleci/`, outside the checkout. On macOS, the runtime resolves `/tmp` to `/private/tmp` so `sfw` can save its binary while still checking for links inside the snapshot.
+
+- Prepare writes the OS, architecture, and lockfile type to `cache-scope`, the lockfile hash to `cache-key`, and metadata for finalize to `cache-state.json`.
+- CircleCI archives only `snapshot/`. The runtime uses [the shared snapshot code](../src/ci/cache-snapshot.ts) to copy packages between this directory and the store that `vp pm cache dir` returns.
+- Both restore keys use the `setup-vp-v2-` prefix so CircleCI cannot restore older archives into the checkout.
 
 ```yaml
 - restore_cache:
     keys:
-      - setup-vp-v1-{{ checksum ".setup-vp/cache-scope" }}-{{ checksum ".setup-vp/cache-key" }}
-      - setup-vp-v1-{{ checksum ".setup-vp/cache-scope" }}-
+      - setup-vp-v2-{{ checksum "/tmp/setup-vp-circleci/cache-scope" }}-{{ checksum "/tmp/setup-vp-circleci/cache-key" }}
+      - setup-vp-v2-{{ checksum "/tmp/setup-vp-circleci/cache-scope" }}-
 ```
 
-Cache keys are immutable. A save with an existing key is ignored, and a restore matches the newest key with the prefix ([caching](https://circleci.com/docs/guides/optimize/caching/)). The exact key changes when the lockfile changes, and the prefix key gives a partial hit.
+CircleCI [never replaces a saved cache](https://circleci.com/docs/guides/optimize/caching/). When the lockfile changes, the exact key changes. The fallback key restores the newest cache for the same OS, architecture, and lockfile type.
 
-When no lockfile or cache directory exists, prepare writes a `disabled` marker to both files, and finalize leaves `.setup-vp-cache/` empty. The save step then stores one small entry for that key. This is the cost of compile-time cache steps.
+If setup cannot find the lockfile or cache directory, prepare writes `disabled` to both key files. CircleCI can still run the cache steps. Saving an empty snapshot creates one small entry for this key.
 
-When `run-install` gives no install entries (for example `"false"`, `"null"`, or `"[]"`), setup only restores. Finalize restores the snapshot and does not save it. Finalize then deletes `.setup-vp-cache/`, so `save_cache` skips the save and writes no key. The reason is the step order. An install step of the user runs after `save_cache`. The saved store would therefore not have the new packages. The key is immutable, so a later install could not replace that cache. The next job would get an exact hit and report `SETUP_VP_CACHE_HIT=true`. The runtime makes this decision, and the orb has no `when` condition for it. An `equal` condition matches only the literal `"false"`.
+If `run-install` gives no install entries (for example `"false"`, `"null"`, or `"[]"`), setup only restores. When a save step is enabled, finalize removes `snapshot/` so `save_cache` skips it. Otherwise, CircleCI could save an incomplete store before a later install and report an exact hit on the next run. The runtime checks the parsed entries because a literal comparison with `"false"` would miss the other forms.
 
 v1 caches dependencies only. The toolchain cache (`~/.vite-plus`, managed Node.js, and the package manager) is available only in the GitHub Action (#207, #209); GitLab and Azure do not have it. A CircleCI-only toolchain cache would make the portable integrations differ, and it would need a third phase (resolve, restore, install). Add it to all portable integrations in one later change.
 
