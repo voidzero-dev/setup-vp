@@ -43,20 +43,21 @@ export async function main(phase = "setup"): Promise<void> {
   // An opt-out or failed setup must not reuse state from a previous shell-runner job.
   rmSync(cacheStateFile, { force: true });
   rmSync(outputsFile, { force: true });
-  const { nodeManager, version, runInstallEntries, ...inputs } = resolveSetupInputs(
-    env,
-    workspaceRoot,
-    projectDir,
-  );
+  const {
+    nodeManager,
+    version,
+    runInstallEntries,
+    nodeVersion: requestedNodeVersion,
+  } = resolveSetupInputs(env, workspaceRoot, projectDir);
 
   const nodeVersion =
     (await installVitePlus(version, {
       env,
       projectDir,
-      nodeVersion: inputs.nodeVersion,
+      nodeVersion: requestedNodeVersion,
       nodeManager,
       exportPath: (value) => exportShellEnv("PATH", value),
-    })) ?? inputs.nodeVersion;
+    })) ?? requestedNodeVersion;
 
   applyEnvironmentModes();
   if (nodeVersion) {

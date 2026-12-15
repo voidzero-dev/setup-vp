@@ -156,16 +156,20 @@ export async function runPrepare(
   const exportVariable = createExporter(env);
   const workspace = resolveWorkspace(env, root);
   const { projectDir } = workspace;
-  const { nodeManager, version, ...inputs } = resolveSetupInputs(env, root, projectDir);
+  const {
+    nodeManager,
+    version,
+    nodeVersion: requestedNodeVersion,
+  } = resolveSetupInputs(env, root, projectDir);
 
   const nodeVersion =
     (await installVitePlus(version, {
       env,
       projectDir,
-      nodeVersion: inputs.nodeVersion,
+      nodeVersion: requestedNodeVersion,
       nodeManager,
       exportPath: (value) => exportVariable("PATH", value),
-    })) ?? inputs.nodeVersion;
+    })) ?? requestedNodeVersion;
 
   applyEnvironmentModes(env);
   if (nodeVersion) {
