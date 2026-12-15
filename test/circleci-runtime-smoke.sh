@@ -13,6 +13,11 @@ cp "$bundle" "$runtime_dir/index.mjs"
 
 project="$work/project"
 storage="$work/cache-storage"
+export SETUP_VP_CIRCLECI_TEMP="$work"
+state_dir="$SETUP_VP_CIRCLECI_TEMP/setup-vp-circleci"
+scope_file="$state_dir/cache-scope"
+key_file="$state_dir/cache-key"
+snapshot="$state_dir/snapshot"
 mkdir "$project" "$storage"
 cd "$project"
 
@@ -32,22 +37,22 @@ step() {
 # restore_cache: use the exact key, or else the newest key with the same scope.
 restore_cache() {
   local scope entry
-  scope="$(cat .setup-vp/cache-scope)"
-  entry="$storage/$scope-$(cat .setup-vp/cache-key)"
+  scope="$(cat "$scope_file")"
+  entry="$storage/$scope-$(cat "$key_file")"
   if [[ ! -d "$entry" ]]; then
     entry="$(ls -td "$storage/$scope-"* 2>/dev/null | head -n 1 || true)"
   fi
   if [[ -n "$entry" ]]; then
-    cp -R "$entry/." .setup-vp-cache/
+    cp -R "$entry/." "$snapshot/"
   fi
 }
 
 # save_cache: CircleCI skips a path that does not exist, and never replaces a saved key.
 save_cache() {
   local entry
-  entry="$storage/$(cat .setup-vp/cache-scope)-$(cat .setup-vp/cache-key)"
-  if [[ -d .setup-vp-cache && ! -e "$entry" ]]; then
-    cp -R .setup-vp-cache "$entry"
+  entry="$storage/$(cat "$scope_file")-$(cat "$key_file")"
+  if [[ -d "$snapshot" && ! -e "$entry" ]]; then
+    cp -R "$snapshot" "$entry"
   fi
 }
 
@@ -61,14 +66,14 @@ run_job() {
   : > "$BASH_ENV"
   export npm_config_cache="$work/npm-cache-$name"
   export SETUP_VP_RUN_INSTALL="$run_install"
-  rm -rf node_modules .setup-vp .setup-vp-cache
+  rm -rf node_modules "$state_dir"
 
   step "node '$runtime_dir/index.mjs' prepare"
-  if [[ ! -s .setup-vp/cache-scope || ! -s .setup-vp/cache-key ]]; then
+  if [[ ! -s "$scope_file" || ! -s "$key_file" ]]; then
     echo "The prepare phase did not write the cache key files." >&2
     return 1
   fi
-  if grep -qx disabled .setup-vp/cache-key; then
+  if grep -qx disabled "$key_file"; then
     echo "The cache key is disabled." >&2
     return 1
   fi
@@ -76,6 +81,10 @@ run_job() {
   restore_cache
   step '"$SETUP_VP_BOOTSTRAP_NODE" "$SETUP_VP_RUNTIME_PATH" finalize'
   save_cache
+  if [[ -e .setup-vp || -e .setup-vp-cache ]]; then
+    echo "Setup wrote cache files in the checkout." >&2
+    return 1
+  fi
   step "command -v vp >/dev/null && test \"\$SETUP_VP_CACHE_HIT\" = '$expected_hit'"
   # Bash sources $BASH_ENV in nested scripts too. A script must keep the PATH of its caller.
   step 'PATH="/caller/bin:$PATH" bash -c '"'"'case ":$PATH:" in *:/caller/bin:*) ;; *) echo "A nested script lost the PATH of its caller." >&2; exit 1 ;; esac'"'"
@@ -103,8 +112,8 @@ check_is_number
 # So a job with no install in setup must not save a cache for a new lock file.
 write_lockfile '{"is-number":"7.0.0","ms":"2.1.3"}'
 run_job changed-lockfile false false
-if [[ -e .setup-vp-cache ]]; then
-  echo "Setup left .setup-vp-cache for save_cache after a job with no install." >&2
+if [[ -e "$snapshot" ]]; then
+  echo "Setup left a snapshot for save_cache after a job with no install." >&2
   exit 1
 fi
 if [[ "$(saved_caches)" != 1 ]]; then
