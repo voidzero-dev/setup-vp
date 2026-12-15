@@ -75,6 +75,7 @@ commands:
           name: Set up Vite+ (prepare)
           # Keep parameters out of shell source: pass them as data through the environment.
           environment:
+            SETUP_VP_CIRCLECI_TEMP: /tmp
             SETUP_VP_VERSION: "<< parameters.version >>"
             SETUP_VP_VERSION_FILE: "<< parameters.version-file >>"
             SETUP_VP_NODE_VERSION: "<< parameters.node-version >>"
@@ -123,12 +124,14 @@ commands:
           steps:
             - restore_cache:
                 name: Restore Vite+ dependency cache
+                # v1 archives restore into the checkout. Use a new prefix for both keys.
                 keys:
-                  - setup-vp-v1-{{ checksum ".setup-vp/cache-scope" }}-{{ checksum ".setup-vp/cache-key" }}
-                  - setup-vp-v1-{{ checksum ".setup-vp/cache-scope" }}-
+                  - setup-vp-v2-{{ checksum "/tmp/setup-vp-circleci/cache-scope" }}-{{ checksum "/tmp/setup-vp-circleci/cache-key" }}
+                  - setup-vp-v2-{{ checksum "/tmp/setup-vp-circleci/cache-scope" }}-
       - run:
           name: Set up Vite+ (finalize)
           environment:
+            SETUP_VP_CIRCLECI_TEMP: /tmp
             SETUP_VP_VERSION: "<< parameters.version >>"
             SETUP_VP_VERSION_FILE: "<< parameters.version-file >>"
             SETUP_VP_NODE_VERSION: "<< parameters.node-version >>"
@@ -162,6 +165,6 @@ commands:
             # Finalize deletes the path when setup runs no install. save_cache then saves nothing.
             - save_cache:
                 name: Save Vite+ dependency cache
-                key: setup-vp-v1-{{ checksum ".setup-vp/cache-scope" }}-{{ checksum ".setup-vp/cache-key" }}
+                key: setup-vp-v2-{{ checksum "/tmp/setup-vp-circleci/cache-scope" }}-{{ checksum "/tmp/setup-vp-circleci/cache-key" }}
                 paths:
-                  - .setup-vp-cache
+                  - /tmp/setup-vp-circleci/snapshot

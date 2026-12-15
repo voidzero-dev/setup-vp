@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1120" height="610" viewBox="0 0 1120 610" role="img" aria-labelledby="title desc">
   <title id="title">setup-vp CircleCI orb runtime flow</title>
-  <desc id="desc">The setup-vp/setup command runs five steps in a CircleCI job: run prepare, restore_cache, run finalize, save_cache, and later user steps. Repository files are fetched at setup-ref. Job state passes between steps through $BASH_ENV, cache key files, and the .setup-vp-cache directory.</desc>
+  <desc id="desc">The setup-vp/setup command runs five steps in a CircleCI job: run prepare, restore_cache, run finalize, save_cache, and later user steps. Repository files are fetched at setup-ref. Job state passes between steps through $BASH_ENV, cache key files, and the snapshot under /tmp/setup-vp-circleci/.</desc>
   <defs>
     <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="strokeWidth">
       <path class="arrow-fill" d="M 0 0 L 10 5 L 0 10 z" />
@@ -55,9 +55,9 @@
   <text class="tiny" x="160" y="232" text-anchor="middle">Configure registry auth.</text>
   <text class="tiny" x="160" y="250" text-anchor="middle">Write cache key files.</text>
 
-  <text class="tiny" x="358" y="196" text-anchor="middle">Key uses the checksums of</text>
-  <text class="tiny" x="358" y="214" text-anchor="middle">.setup-vp/cache-scope and</text>
-  <text class="tiny" x="358" y="232" text-anchor="middle">.setup-vp/cache-key.</text>
+  <text class="tiny" x="358" y="196" text-anchor="middle">Use the checksums of</text>
+  <text class="tiny" x="358" y="214" text-anchor="middle">cache-scope and cache-key</text>
+  <text class="tiny" x="358" y="232" text-anchor="middle">in /tmp/setup-vp-circleci/.</text>
 
   <text class="tiny" x="556" y="196" text-anchor="middle">Restore the snapshot.</text>
   <text class="tiny" x="556" y="214" text-anchor="middle">Set up sfw, run vp install.</text>
@@ -65,7 +65,7 @@
   <text class="tiny" x="556" y="250" text-anchor="middle">Export the outputs.</text>
 
   <text class="tiny" x="754" y="196" text-anchor="middle">Same key as restore_cache.</text>
-  <text class="tiny" x="754" y="214" text-anchor="middle">Path: .setup-vp-cache/</text>
+  <text class="tiny" x="754" y="214" text-anchor="middle">Save the snapshot directory.</text>
   <text class="tiny" x="754" y="232" text-anchor="middle">No save if the path is absent.</text>
 
   <text class="tiny" x="952" y="196" text-anchor="middle">Bash sources $BASH_ENV</text>
@@ -97,12 +97,12 @@
   <text class="tiny" x="814" y="402">shell-quoted exports: PATH, outputs</text>
 
   <rect class="row" x="588" y="424" width="468" height="38" rx="4" />
-  <text class="small" x="604" y="448">.setup-vp/cache-*</text>
-  <text class="tiny" x="814" y="448">written by prepare, read by keys</text>
+  <text class="small" x="604" y="448">cache-*</text>
+  <text class="tiny" x="814" y="448">key files in /tmp/setup-vp-circleci/</text>
 
   <rect class="row" x="588" y="470" width="468" height="38" rx="4" />
-  <text class="small" x="604" y="494">.setup-vp-cache/</text>
-  <text class="tiny" x="814" y="494">fixed path that the cache stores</text>
+  <text class="small" x="604" y="494">snapshot/</text>
+  <text class="tiny" x="814" y="494">cache in /tmp/setup-vp-circleci/</text>
 
   <text class="caption" x="560" y="560" text-anchor="middle">Cache keys, cache paths, and when conditions are compile-time values. Runtime values reach later steps only through $BASH_ENV and files.</text>
 </svg>
