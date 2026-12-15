@@ -29,7 +29,6 @@ vi.mock("node:fs", async (importOriginal) => {
   return {
     ...actual,
     existsSync: vi.fn(),
-    readdirSync: vi.fn(),
     statSync: vi.fn(),
   };
 });
