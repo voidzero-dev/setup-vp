@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs";
 import path from "node:path";
-import { runEntrypoint, runPhase } from "../ci/entrypoint.js";
+import { fail, matchesEntrypoint } from "../ci/entrypoint.js";
 import { packageManagerArgs } from "../ci/package-manager.js";
 import { createVersionResolver } from "../ci/version-file.js";
 import { createNodeVersionResolver } from "../ci/node-version-file.js";
@@ -235,8 +235,26 @@ export async function runFinalize(
   ports.setVariable("packageManagerVersion", current.packageManagerVersion, { isOutput: true });
 }
 
-export async function main(phase: string | undefined): Promise<void> {
-  await runPhase(phase, { prepare: () => runPrepare(), finalize: () => runFinalize() }, logError);
+export async function main(phase: string): Promise<void> {
+  if (phase === "prepare") {
+    await runPrepare();
+    return;
+  }
+  if (phase === "finalize") {
+    await runFinalize();
+    return;
+  }
+  fail(`invalid phase "${phase}"; expected "prepare" or "finalize"`, logError);
 }
 
-await runEntrypoint(import.meta.url, main, logError);
+export function isEntrypoint(argvPath = process.argv[1], moduleUrl = import.meta.url): boolean {
+  return matchesEntrypoint(argvPath, moduleUrl);
+}
+
+if (isEntrypoint()) {
+  const phase = process.argv[2];
+  if (!phase) {
+    fail('missing phase argument; expected "prepare" or "finalize"', logError);
+  }
+  await main(phase).catch((error: unknown) => fail(error, logError));
+}

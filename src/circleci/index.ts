@@ -6,7 +6,7 @@ import { configureAuth } from "../ci/auth.js";
 import { isCacheMetadata, prepareCacheMetadata } from "../ci/cache.js";
 import type { CacheMetadata } from "../ci/cache.js";
 import { restoreCacheSnapshot } from "../ci/cache-snapshot.js";
-import { runEntrypoint, runPhase } from "../ci/entrypoint.js";
+import { fail, matchesEntrypoint } from "../ci/entrypoint.js";
 import { applyEnvironmentModes } from "../ci/environment-modes.js";
 import { setupSfw } from "../ci/install-sfw.js";
 import { readInstalledOutputs } from "../ci/installed-outputs.js";
@@ -247,8 +247,26 @@ export async function runFinalize(
   }
 }
 
-export async function main(phase: string | undefined): Promise<void> {
-  await runPhase(phase, { prepare: () => runPrepare(), finalize: () => runFinalize() });
+export async function main(phase: string): Promise<void> {
+  if (phase === "prepare") {
+    await runPrepare();
+    return;
+  }
+  if (phase === "finalize") {
+    await runFinalize();
+    return;
+  }
+  fail(`invalid phase "${phase}"; expected "prepare" or "finalize"`);
 }
 
-await runEntrypoint(import.meta.url, main);
+export function isEntrypoint(argvPath = process.argv[1], moduleUrl = import.meta.url): boolean {
+  return matchesEntrypoint(argvPath, moduleUrl);
+}
+
+if (isEntrypoint()) {
+  const phase = process.argv[2];
+  if (!phase) {
+    fail('missing phase argument; expected "prepare" or "finalize"');
+  }
+  await main(phase).catch(fail);
+}
