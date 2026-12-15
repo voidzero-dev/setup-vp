@@ -11,11 +11,6 @@ describe("matchesEntrypoint", () => {
     expect(matchesEntrypoint(file, pathToFileURL(file).href)).toBe(true);
   });
 
-  it("matches a relative path against the resolved module URL", () => {
-    const file = path.resolve("src", "index.mjs");
-    expect(matchesEntrypoint(path.join("src", "index.mjs"), pathToFileURL(file).href)).toBe(true);
-  });
-
   it("matches a path through a symlinked directory", () => {
     const root = mkdtempSync(path.join(tmpdir(), "setup-vp-entrypoint-"));
     mkdirSync(path.join(root, "real"));

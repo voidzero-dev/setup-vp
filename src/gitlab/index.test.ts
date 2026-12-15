@@ -10,11 +10,12 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { setupSfw } from "../ci/install-sfw.js";
 import { installVitePlus } from "../ci/install-viteplus.js";
 import { commandPath, getCommandOutput, run, runWithOutput } from "../ci/process.js";
-import { applyEnvironmentModes, main } from "./index.js";
+import { applyEnvironmentModes, isEntrypoint, main } from "./index.js";
 
 vi.mock("../ci/process.js", () => ({
   commandPath: vi.fn(),
@@ -386,6 +387,13 @@ describe("GitLab setup parity", () => {
 describe("GitLab entrypoint", () => {
   it("exports the GitLab runtime main function", () => {
     expect(main).toBeTypeOf("function");
+  });
+
+  it("matches relative argv paths against the resolved module URL", () => {
+    const absolutePath = fileURLToPath(new URL("./index.ts", import.meta.url));
+    const relativePath = path.relative(process.cwd(), absolutePath);
+
+    expect(isEntrypoint(relativePath, pathToFileURL(absolutePath).href)).toBe(true);
   });
 });
 

@@ -1,6 +1,6 @@
 import { copyFileSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { runEntrypoint } from "../ci/entrypoint.js";
+import { fail, matchesEntrypoint } from "../ci/entrypoint.js";
 import { installVitePlus } from "../ci/install-viteplus.js";
 import { isCacheMetadata, prepareCacheMetadata } from "../ci/cache.js";
 import type { CacheMetadata } from "../ci/cache.js";
@@ -107,4 +107,10 @@ export async function main(phase = "setup"): Promise<void> {
   );
 }
 
-await runEntrypoint(import.meta.url, main);
+export function isEntrypoint(argvPath = process.argv[1], moduleUrl = import.meta.url): boolean {
+  return matchesEntrypoint(argvPath, moduleUrl);
+}
+
+if (isEntrypoint()) {
+  await main(process.argv[2]).catch(fail);
+}

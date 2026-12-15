@@ -60,7 +60,7 @@ export async function runEntrypoint(
   }
 }
 
-function fail(error: unknown, log: LogFn = console.error): never {
+export function fail(error: unknown, log: LogFn = console.error): never {
   log(`setup-vp: ${error instanceof Error ? error.message : String(error)}`);
   process.exit(1);
 }
