@@ -6,6 +6,7 @@ import { getCommandOutput } from "./process.js";
 import type { LockFileInfo, LockFileType, LogFn } from "./types.js";
 import { LockFileType as LockType } from "./types.js";
 
+// Lock file patterns in priority order: auto-detection returns the first match.
 const LOCK_FILES: Array<{ filename: string; type: LockFileType }> = [
   { filename: "pnpm-lock.yaml", type: LockType.Pnpm },
   { filename: "bun.lockb", type: LockType.Bun },

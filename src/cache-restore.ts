@@ -5,7 +5,8 @@ import { arch, platform } from "node:os";
 import { dirname } from "node:path";
 import type { Inputs, RunInstall } from "./types.js";
 import { LockFileType, State, Outputs } from "./types.js";
-import { detectLockFile, getCacheDirectories, getConfiguredProjectDir } from "./utils.js";
+import { detectLockFile } from "./ci/cache.js";
+import { getCacheDirectories, getConfiguredProjectDir } from "./utils.js";
 
 const PNPM_FILTER_RE = /^(?:--filter(?:-prod)?(?:=|$)|-F)/;
 
@@ -29,6 +30,9 @@ export async function restoreCache(inputs: Inputs): Promise<void> {
     return;
   }
 
+  if (!inputs.cacheDependencyPath) {
+    info(`Auto-detected lock file: ${lockFile.filename}`);
+  }
   info(`Using lock file: ${lockFile.path}`);
   const cacheCwd = dirname(lockFile.path);
   info(`Resolving dependency cache directory in: ${cacheCwd}`);

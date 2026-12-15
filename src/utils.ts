@@ -1,11 +1,10 @@
-import { info, warning, debug } from "@actions/core";
+import { warning, debug } from "@actions/core";
 import { getExecOutput } from "@actions/exec";
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join, basename, relative, sep } from "node:path";
+import { isAbsolute, join, relative, sep } from "node:path";
 import type { Inputs } from "./types.js";
 import { LockFileType } from "./types.js";
-import type { LockFileInfo } from "./types.js";
 import { isWindows } from "./ci/platform.js";
 
 const VP_VERSION_RE = /^\s*vp\s+v?(\d[^\s]*)/im;
@@ -73,80 +72,6 @@ export function getConfiguredProjectDir(inputs: Inputs): string {
 
 export function getInstallCwd(projectDir: string, cwd?: string): string {
   return cwd ? resolvePath(cwd, projectDir) : projectDir;
-}
-
-// Lock file patterns in priority order
-const LOCK_FILES: Array<{ filename: string; type: LockFileType }> = [
-  { filename: "pnpm-lock.yaml", type: LockFileType.Pnpm },
-  { filename: "bun.lockb", type: LockFileType.Bun },
-  { filename: "bun.lock", type: LockFileType.Bun },
-  { filename: "package-lock.json", type: LockFileType.Npm },
-  { filename: "npm-shrinkwrap.json", type: LockFileType.Npm },
-  { filename: "yarn.lock", type: LockFileType.Yarn },
-];
-
-/**
- * Detect a lock file in the provided workspace directory.
- * Defaults to the GitHub workspace root.
- */
-export function detectLockFile(
-  explicitPath?: string,
-  workspace = getWorkspaceDir(),
-  silent = false,
-): LockFileInfo | undefined {
-  // If explicit path provided, use it
-  if (explicitPath) {
-    const fullPath = resolvePath(explicitPath, workspace);
-
-    if (existsSync(fullPath)) {
-      const filename = basename(fullPath);
-      const lockInfo = LOCK_FILES.find((l) => l.filename === filename);
-      if (lockInfo) {
-        return {
-          type: lockInfo.type,
-          path: fullPath,
-          filename,
-        };
-      }
-      // Unknown lock file type - try to infer from name
-      return inferLockFileType(fullPath, filename);
-    }
-    return undefined;
-  }
-
-  // Auto-detect: search for lock files in the provided workspace directory
-  const workspaceContents = readdirSync(workspace);
-
-  for (const lockInfo of LOCK_FILES) {
-    if (workspaceContents.includes(lockInfo.filename)) {
-      const fullPath = join(workspace, lockInfo.filename);
-      if (!silent) {
-        info(`Auto-detected lock file: ${lockInfo.filename}`);
-      }
-      return {
-        type: lockInfo.type,
-        path: fullPath,
-        filename: lockInfo.filename,
-      };
-    }
-  }
-
-  return undefined;
-}
-
-function inferLockFileType(fullPath: string, filename: string): LockFileInfo {
-  // Infer type from filename patterns
-  if (filename.includes("pnpm")) {
-    return { type: LockFileType.Pnpm, path: fullPath, filename };
-  }
-  if (filename.includes("yarn")) {
-    return { type: LockFileType.Yarn, path: fullPath, filename };
-  }
-  if (filename.startsWith("bun.")) {
-    return { type: LockFileType.Bun, path: fullPath, filename };
-  }
-  // Default to npm
-  return { type: LockFileType.Npm, path: fullPath, filename };
 }
 
 /**
