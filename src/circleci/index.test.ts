@@ -1,9 +1,20 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { setupSfw } from "../ci/install-sfw.js";
 import { installVitePlus } from "../ci/install-viteplus.js";
 import { getCommandOutput, run } from "../ci/process.js";
 import { runFinalize, runPrepare } from "./index.js";
@@ -15,6 +26,10 @@ vi.mock("../ci/process.js", () => ({
   runWithOutput: vi.fn(async () => ({ exitCode: 0, stdout: "", stderr: "" })),
 }));
 vi.mock("../ci/install-viteplus.js", () => ({ installVitePlus: vi.fn(async () => {}) }));
+vi.mock("../ci/install-sfw.js", { spy: true });
+vi.mock("../ci/sfw-release-digests.js", () => ({
+  getSfwAssetDigest: () => createHash("sha256").update("binary").digest("hex"),
+}));
 
 const directories: Array<string> = [];
 afterEach(() => {
@@ -26,11 +41,13 @@ afterEach(() => {
 });
 
 function fixture(extraEnv: NodeJS.ProcessEnv = {}) {
-  const job = mkdtempSync(path.join(tmpdir(), "setup-vp-circleci-"));
+  const job = realpathSync(mkdtempSync(path.join(tmpdir(), "setup-vp-circleci-")));
   directories.push(job);
   const root = path.join(job, "project");
   mkdirSync(root);
-  const stateDir = path.join(job, "setup-vp-circleci");
+  const temp = path.join(job, "tmp");
+  mkdirSync(temp);
+  const stateDir = path.join(temp, "setup-vp-circleci");
   const cacheRoot = path.join(stateDir, "snapshot");
   const store = path.join(root, "store");
   const bashEnv = path.join(root, "bash.env");
@@ -45,12 +62,12 @@ function fixture(extraEnv: NodeJS.ProcessEnv = {}) {
     PATH: process.env.PATH,
     HOME: root,
     BASH_ENV: bashEnv,
-    SETUP_VP_CIRCLECI_TEMP: job,
+    SETUP_VP_CIRCLECI_TEMP: temp,
     SETUP_VP_VERSION: "0.3.1",
     SETUP_VP_RUN_INSTALL: "false",
     ...extraEnv,
   };
-  return { root, store, bashEnv, env, stateDir, cacheRoot };
+  return { temp, root, store, bashEnv, env, stateDir, cacheRoot };
 }
 
 // Read the exports the same way CircleCI does: Bash sources the file.
@@ -259,6 +276,47 @@ describe("CircleCI finalize", () => {
     expect(readFileSync(path.join(store, "restored"), "utf8")).toBe("from cache");
     expect(readFileSync(env.BASH_ENV!, "utf8")).toContain("export SETUP_VP_CACHE_HIT='true'\n");
     expect(env.SETUP_VP_SFW_CACHE_DIR).toBe(path.join(cacheRoot, "sfw"));
+  });
+
+  it("reuses sfw across jobs when the temporary root is a symlink", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const download = vi.fn(async (_url: string, file: string) => writeFileSync(file, "binary"));
+    const actual = await vi.importActual<{ setupSfw: typeof setupSfw }>("../ci/install-sfw.js");
+
+    async function runJob(savedSnapshot?: string) {
+      const { temp, root, store, env, bashEnv, cacheRoot } = fixture({
+        SETUP_VP_CACHE: "true",
+        SETUP_VP_RUN_INSTALL: "true",
+        SETUP_VP_SFW: "true",
+      });
+      // On macOS, /tmp points to /private/tmp.
+      const link = path.join(path.dirname(temp), "linked-tmp");
+      symlinkSync(temp, link, process.platform === "win32" ? "junction" : "dir");
+      env.SETUP_VP_CIRCLECI_TEMP = link;
+      writeFileSync(path.join(root, "package-lock.json"), "{}");
+      mkdirSync(store);
+      await runPrepare(env, root);
+      if (savedSnapshot) {
+        cpSync(savedSnapshot, cacheRoot, { recursive: true });
+      }
+      vi.mocked(setupSfw).mockImplementationOnce((entries, options) =>
+        actual.setupSfw(entries, {
+          ...options,
+          platform: "darwin",
+          arch: "arm64",
+          download,
+          tempDirectory: temp,
+        }),
+      );
+      await runFinalize(env, root);
+      return { cacheRoot, bashEnv };
+    }
+
+    const first = await runJob();
+    const second = await runJob(first.cacheRoot);
+    expect(readFileSync(second.bashEnv, "utf8")).toContain("export SETUP_VP_CACHE_HIT='true'");
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("using verified cached sfw"));
+    expect(download).toHaveBeenCalledOnce();
   });
 
   it("saves the store after an install", async () => {

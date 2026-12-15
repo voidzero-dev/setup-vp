@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { configureAuth } from "../ci/auth.js";
@@ -40,9 +40,13 @@ interface Workspace {
 }
 
 function resolveWorkspace(env: NodeJS.ProcessEnv, root: string): Workspace {
-  // CircleCI needs fixed paths for checksums and save_cache. The orb uses /tmp
-  // even on macOS, where the executor's TMPDIR can differ between jobs.
-  const stateDir = path.join(env.SETUP_VP_CIRCLECI_TEMP || tmpdir(), "setup-vp-circleci");
+  // CircleCI uses /tmp for stable cache paths. On macOS it links to /private/tmp.
+  // Resolve only this root so sfw still checks for links inside the snapshot.
+  const tempRoot = env.SETUP_VP_CIRCLECI_TEMP || tmpdir();
+  const stateDir = path.join(
+    isEnabled(env.SETUP_VP_CACHE) ? realpathSync(tempRoot) : tempRoot,
+    "setup-vp-circleci",
+  );
   return {
     stateDir,
     projectDir: resolveProjectDirectory({
