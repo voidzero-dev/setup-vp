@@ -1,5 +1,6 @@
 import { startGroup, endGroup, setFailed, info, warning, error as logError } from "@actions/core";
-import { getExecOutput, type ExecOutput } from "@actions/exec";
+import { getExecOutput } from "@actions/exec";
+import type { ExecOutput } from "@actions/exec";
 import type { Inputs } from "./types.js";
 import type { InstallCommand } from "./ci/types.js";
 import { getConfiguredProjectDir, getInstallCwd } from "./utils.js";
@@ -24,7 +25,9 @@ export function isSfwVpNotFoundFlake(stdout: string, stderr: string): boolean {
 // 10s-limited resolution runs against warm caches. Best effort: a failure
 // here must not block the retry.
 async function warmPowerShellCommandCache(): Promise<void> {
-  if (!isWindows()) return;
+  if (!isWindows()) {
+    return;
+  }
   try {
     await getExecOutput("powershell.exe", ["-NoProfile", "-Command", "Get-Command vp"], {
       ignoreReturnCode: true,
@@ -36,7 +39,9 @@ async function warmPowerShellCommandCache(): Promise<void> {
 
 function tailOutput(buffer: string, max: number): string {
   const trimmed = buffer.trim();
-  if (trimmed.length <= max) return trimmed;
+  if (trimmed.length <= max) {
+    return trimmed;
+  }
   return `…(truncated, showing last ${max} chars)…\n${trimmed.slice(-max)}`;
 }
 
@@ -47,7 +52,7 @@ export async function runViteInstall(
   const projectDir = getConfiguredProjectDir(inputs);
   const { executable, sfw } = installCommand;
   // @actions/exec parses its first parameter as a command line.
-  const commandLine = `"${executable.replaceAll('"', '\\"')}"`;
+  const commandLine = `"${executable.replaceAll('"', String.raw`\"`)}"`;
 
   for (const options of inputs.runInstall) {
     const installArgs = ["install", ...(options.args || [])];

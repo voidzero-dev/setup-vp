@@ -5,10 +5,11 @@ import { dirname, join } from "node:path";
 import { resolveProjectNodeVersion } from "./project-node-version.js";
 import { createInstallerNodeContext } from "./installer-node.js";
 
-const directories: string[] = [];
+const directories: Array<string> = [];
 afterEach(() => {
-  for (const directory of directories.splice(0))
+  for (const directory of directories.splice(0)) {
     rmSync(directory, { recursive: true, force: true });
+  }
 });
 function fixture(files: Record<string, string> = {}) {
   const root = mkdtempSync(join(tmpdir(), "setup-vp-project-node-"));

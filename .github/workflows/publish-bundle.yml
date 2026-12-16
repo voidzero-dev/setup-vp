@@ -15,6 +15,7 @@ permissions: {}
 jobs:
   publish:
     if: github.ref == 'refs/heads/main'
+    environment: bundle-publish
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -114,8 +115,8 @@ jobs:
               return;
             }
 
-            const files = ['index.mjs', 'gitlab/index.mjs', 'azure/index.mjs'];
-            const directories = ['', 'gitlab', 'azure'];
+            const files = ['index.mjs', 'gitlab/index.mjs', 'azure/index.mjs', 'circleci/index.mjs'];
+            const directories = ['', 'gitlab', 'azure', 'circleci'];
             const root = path.join(process.env.RUNNER_TEMP, 'rebuilt-bundles');
             // Reject unexpected paths, symlinks, and non-regular files before reading data.
             for (const directory of directories) {
@@ -175,8 +176,8 @@ jobs:
         if: steps.prepare.outputs.changed == 'true'
         id: app-token
         with:
-          client-id: ${{ secrets.APP_ID }}
-          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          client-id: ${{ vars.SETUP_VP_BUNDLE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.SETUP_VP_BUNDLE_APP_PRIVATE_KEY }}
           repositories: ${{ github.event.repository.name }}
           permission-contents: write
 

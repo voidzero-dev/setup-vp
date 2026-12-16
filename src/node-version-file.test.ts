@@ -29,7 +29,7 @@ describe("resolveNodeVersionFile", () => {
 
       resolveNodeVersionFile(".nvmrc");
 
-      expect(readFileSync).toHaveBeenCalledWith(join("/workspace", ".nvmrc"), "utf-8");
+      expect(readFileSync).toHaveBeenCalledWith(join("/workspace", ".nvmrc"), "utf8");
     });
 
     it("should use absolute path as-is", () => {
@@ -37,7 +37,7 @@ describe("resolveNodeVersionFile", () => {
 
       resolveNodeVersionFile("/custom/path/.nvmrc");
 
-      expect(readFileSync).toHaveBeenCalledWith("/custom/path/.nvmrc", "utf-8");
+      expect(readFileSync).toHaveBeenCalledWith("/custom/path/.nvmrc", "utf8");
     });
 
     it("should resolve relative path against an explicit base directory", () => {
@@ -45,7 +45,7 @@ describe("resolveNodeVersionFile", () => {
 
       resolveNodeVersionFile(".nvmrc", "/workspace/web");
 
-      expect(readFileSync).toHaveBeenCalledWith(join("/workspace/web", ".nvmrc"), "utf-8");
+      expect(readFileSync).toHaveBeenCalledWith(join("/workspace/web", ".nvmrc"), "utf8");
     });
 
     it("should throw if file does not exist", () => {

@@ -1,12 +1,12 @@
 export type RunInstallEntry = {
   cwd?: string;
-  args?: string[];
+  args?: Array<string>;
 };
 
 export const DISPLAY_NAME = "Vite+";
 export const PACKAGE_NAME = "vite-plus";
 
-export type RunInstallInput = null | boolean | RunInstallEntry | RunInstallEntry[];
+export type RunInstallInput = null | boolean | RunInstallEntry | Array<RunInstallEntry>;
 
 export type RuntimeEnv = Record<string, string | undefined>;
 

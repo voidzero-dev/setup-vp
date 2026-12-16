@@ -1,6 +1,6 @@
 # setup-vp
 
-GitHub Action, GitLab CI/CD remote template, and Azure Pipelines step template to set up [Vite+](https://viteplus.dev) (`vp`).
+GitHub Action, GitLab CI/CD remote template, Azure Pipelines step template, and CircleCI URL orb to set up [Vite+](https://viteplus.dev) (`vp`).
 
 ## Features
 
@@ -12,13 +12,14 @@ GitHub Action, GitLab CI/CD remote template, and Azure Pipelines step template t
 - Support for all major package managers (npm, pnpm, yarn, bun)
 - GitLab CI/CD support through a reusable `include:remote` template
 - Azure Pipelines support through a reusable step template and compiled runtime
+- CircleCI support through a URL orb
 
 ## Versioning
 
 Reference this action with an exact release tag, or a commit SHA:
 
 ```yaml
-- uses: voidzero-dev/setup-vp@v1.22.0
+- uses: voidzero-dev/setup-vp@v1.23.1
 ```
 
 Releases are listed on the [tags page](https://github.com/voidzero-dev/setup-vp/tags). [Renovate](https://docs.renovatebot.com/) and Dependabot can keep a pinned tag up to date.
@@ -33,7 +34,7 @@ Releases are listed on the [tags page](https://github.com/voidzero-dev/setup-vp/
 ```yaml
 steps:
   - uses: actions/checkout@v7
-  - uses: voidzero-dev/setup-vp@v1.22.0
+  - uses: voidzero-dev/setup-vp@v1.23.1
 ```
 
 ### With Node.js Version
@@ -41,7 +42,7 @@ steps:
 ```yaml
 steps:
   - uses: actions/checkout@v7
-  - uses: voidzero-dev/setup-vp@v1.22.0
+  - uses: voidzero-dev/setup-vp@v1.23.1
     with:
       node-version: "lts"
 ```
@@ -51,7 +52,7 @@ steps:
 ```yaml
 steps:
   - uses: actions/checkout@v7
-  - uses: voidzero-dev/setup-vp@v1.22.0
+  - uses: voidzero-dev/setup-vp@v1.23.1
     with:
       node-version-file: ".node-version"
 ```
@@ -68,7 +69,7 @@ steps:
   - uses: actions/setup-node@v7
     with:
       node-version: 24
-  - uses: voidzero-dev/setup-vp@v1.22.0
+  - uses: voidzero-dev/setup-vp@v1.23.1
     with:
       node-manager: false
 ```
@@ -78,7 +79,7 @@ steps:
 ```yaml
 steps:
   - uses: actions/checkout@v7
-  - uses: voidzero-dev/setup-vp@v1.22.0
+  - uses: voidzero-dev/setup-vp@v1.23.1
     with:
       working-directory: web
       node-version-file: ".nvmrc"
@@ -91,7 +92,7 @@ steps:
 ```yaml
 steps:
   - uses: actions/checkout@v7
-  - uses: voidzero-dev/setup-vp@v1.22.0
+  - uses: voidzero-dev/setup-vp@v1.23.1
     with:
       node-version: "lts"
       cache: true
@@ -103,7 +104,7 @@ steps:
 ```yaml
 steps:
   - uses: actions/checkout@v7
-  - uses: voidzero-dev/setup-vp@v1.22.0
+  - uses: voidzero-dev/setup-vp@v1.23.1
     with:
       version: "1.2.3"
       node-version: "lts"
@@ -119,7 +120,7 @@ If your project uses an older Vite+ version, upgrade Vite+ to v0.3.1 or later.
 ```yaml
 steps:
   - uses: actions/checkout@v7
-  - uses: voidzero-dev/setup-vp@v1.22.0
+  - uses: voidzero-dev/setup-vp@v1.23.1
   - run: pnpm --version
 ```
 
@@ -140,7 +141,7 @@ to `latest` only when nothing pins a resolvable version. So a project that pins
 ```yaml
 steps:
   - uses: actions/checkout@v7
-  - uses: voidzero-dev/setup-vp@v1.22.0
+  - uses: voidzero-dev/setup-vp@v1.23.1
     with:
       cache: true
 ```
@@ -153,7 +154,7 @@ worth watching for, since it means the pinned version was not applied:
 ```yaml
 steps:
   - uses: actions/checkout@v7
-  - uses: voidzero-dev/setup-vp@v1.22.0
+  - uses: voidzero-dev/setup-vp@v1.23.1
     with:
       version-file: package.json
       cache: true
@@ -213,7 +214,7 @@ action warns and falls back to `latest`. (Auto-detection instead resolves a
 ```yaml
 steps:
   - uses: actions/checkout@v7
-  - uses: voidzero-dev/setup-vp@v1.22.0
+  - uses: voidzero-dev/setup-vp@v1.23.1
     with:
       node-version: "lts"
       cache: true
@@ -231,7 +232,7 @@ authentication for that registry:
 ```yaml
 steps:
   - uses: actions/checkout@v7
-  - uses: voidzero-dev/setup-vp@v1.22.0
+  - uses: voidzero-dev/setup-vp@v1.23.1
     with:
       node-version: "lts"
       registry-url: "https://npm.pkg.github.com"
@@ -262,7 +263,7 @@ Set `sfw: true` to wrap `vp install` with [Socket Firewall Free](https://docs.so
 ```yaml
 steps:
   - uses: actions/checkout@v7
-  - uses: voidzero-dev/setup-vp@v1.22.0
+  - uses: voidzero-dev/setup-vp@v1.23.1
     with:
       sfw: true
       run-install: true
@@ -285,7 +286,7 @@ steps:
   - uses: socketdev/action@<sha>
     with:
       mode: firewall-free
-  - uses: voidzero-dev/setup-vp@v1.22.0
+  - uses: voidzero-dev/setup-vp@v1.23.1
     with:
       sfw: true
       run-install: true
@@ -309,7 +310,7 @@ jobs:
     steps:
       - run: apk add --no-cache bash curl gcompat libstdc++
       - uses: actions/checkout@v7
-      - uses: voidzero-dev/setup-vp@v1.22.0
+      - uses: voidzero-dev/setup-vp@v1.23.1
 ```
 
 ### Matrix Testing with Multiple Node.js Versions
@@ -323,7 +324,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: voidzero-dev/setup-vp@v1.22.0
+      - uses: voidzero-dev/setup-vp@v1.23.1
         with:
           node-version: ${{ matrix.node-version }}
           cache: true
@@ -346,6 +347,7 @@ jobs:
 | `cache`                 | Enable caching of project dependencies                                                                             | No       | `false`               |
 | `cache-toolchain`       | Cache Vite+, managed Node.js, and the selected package manager in GitHub Actions. Requires exact versions          | No       | `false`               |
 | `cache-save`            | Save enabled dependency and toolchain caches in the post action                                                    | No       | `true`                |
+| `cache-prune`           | Remove unused packages from a pnpm store restored with a fallback key                                              | No       | `true`                |
 | `cache-dependency-path` | Path to lock file for cache key generation                                                                         | No       | Auto-detected         |
 | `registry-url`          | Optional registry to set up for auth. Sets the registry in `.npmrc` and reads auth from `NODE_AUTH_TOKEN`          | No       |                       |
 | `scope`                 | Optional scope for scoped registries. Falls back to repo owner for GitHub Packages                                 | No       |                       |
@@ -363,7 +365,7 @@ For Vite+ releases that support an installer Node override, setup-vp also reads 
 `package-manager` controls Vite+'s package-manager management independently of `node-manager`. When omitted, it leaves the installer default unchanged (enabled on CI) and runs no environment-mode commands. Set it to `false` to run `vp env off pm` and prefer system package managers, or provide a mapping:
 
 ```yaml
-- uses: voidzero-dev/setup-vp@v1.22.0
+- uses: voidzero-dev/setup-vp@v1.23.1
   with:
     node-manager: false
     package-manager: |
@@ -516,6 +518,24 @@ When `working-directory` is set, lockfile auto-detection runs in that directory.
 
 When `cache-dependency-path` points to a lock file in a subdirectory, the action resolves the package-manager cache directory from that lock file's directory.
 
+### Prune the pnpm store
+
+With `cache: true`, a lock file change can cause GitHub Actions to restore an older pnpm store with a fallback key. By default, the post action runs `vp pm cache clean` (`pnpm store prune`) to remove unused packages before saving the new cache.
+
+Pruning requires [pnpm 12.16.0 or later](https://pnpm.io/blog/releases/12.16.0#store) and a full install from a store outside the project directory. The action skips pruning if any `run-install` entry uses `--filter`, `--filter-prod`, or `-F`.
+
+The action checks that the lock file still matches the original cache key and that pnpm installed every project in it. This includes manual installs after `run-install: false`. If either check fails, the action saves the store without pruning. This protects dependencies when a job changes versions or a sparse checkout omits a workspace package.
+
+The action skips pruning on an exact cache hit, a cache miss, or `cache-save: false`. If pruning fails, the action warns and still tries to save the cache.
+
+Set `cache-prune: false` to keep unused packages, for example on a self-hosted runner that shares a store across jobs.
+
+```yaml
+with:
+  cache: true
+  cache-prune: false
+```
+
 ### Control cache saving
 
 Set `cache-save: false` to restore existing caches without writing new caches.
@@ -532,7 +552,7 @@ and waits for both operations. The following table applies to either switch:
 For example, this workflow restores caches on every run but saves them only from the `main` branch:
 
 ```yaml
-- uses: voidzero-dev/setup-vp@v1.22.0
+- uses: voidzero-dev/setup-vp@v1.23.1
   with:
     cache: true
     cache-save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
@@ -551,9 +571,9 @@ Use an exact release tag in the `include:remote` URL, and pin `setup-ref` to the
 
 ```yaml
 include:
-  - remote: "https://raw.githubusercontent.com/voidzero-dev/setup-vp/v1.22.0/gitlab/setup-vp.yml"
+  - remote: "https://raw.githubusercontent.com/voidzero-dev/setup-vp/v1.23.1/gitlab/setup-vp.yml"
     inputs:
-      setup-ref: "v1.22.0"
+      setup-ref: "v1.23.1"
 
 test:
   extends: .setup-vp
@@ -566,13 +586,13 @@ test:
 
 String inputs are passed as literal environment values. Quotes, dollar signs, and multiline values do not become shell commands. Inputs take precedence over the corresponding `SETUP_VP_*` variables when you extend `.setup-vp` or `.setup-vp-cached`; use `.setup-vp-bootstrap` directly to configure setup through variables instead.
 
-`setup-ref` accepts ASCII letters, digits, underscores, and hyphens, with single dots or slashes between these groups (for example, `v1.22.0` or `refs/tags/v1.22.0`). The templates and bootstrap scripts reject other values before downloading executable files. The same validation applies to `SETUP_VP_SETUP_REF` when using `.setup-vp-bootstrap` directly. Keep this value under maintainer control because it selects code that runs on the runner.
+`setup-ref` accepts ASCII letters, digits, underscores, and hyphens, with single dots or slashes between these groups (for example, `v1.23.1` or `refs/tags/v1.23.1`). The templates and bootstrap scripts reject other values before downloading executable files. The same validation applies to `SETUP_VP_SETUP_REF` when using `.setup-vp-bootstrap` directly. Keep this value under maintainer control because it selects code that runs on the runner.
 
 ```yaml
 include:
-  - remote: "https://raw.githubusercontent.com/voidzero-dev/setup-vp/v1.22.0/gitlab/setup-vp.yml"
+  - remote: "https://raw.githubusercontent.com/voidzero-dev/setup-vp/v1.23.1/gitlab/setup-vp.yml"
     inputs:
-      setup-ref: "v1.22.0"
+      setup-ref: "v1.23.1"
       version: "latest"
       working-directory: "web"
       run-install: "true"
@@ -590,14 +610,14 @@ GitLab replaces array keywords such as `before_script` when a job uses `extends`
 
 ```yaml
 include:
-  - remote: "https://raw.githubusercontent.com/voidzero-dev/setup-vp/v1.22.0/gitlab/setup-vp.yml"
+  - remote: "https://raw.githubusercontent.com/voidzero-dev/setup-vp/v1.23.1/gitlab/setup-vp.yml"
 
 test:
   image: node:24
   variables:
     SETUP_VP_VERSION: "latest"
     SETUP_VP_RUN_INSTALL: "true"
-    SETUP_VP_SETUP_REF: "v1.22.0"
+    SETUP_VP_SETUP_REF: "v1.23.1"
   before_script:
     - !reference [.setup-vp-bootstrap, before_script]
     - npm config set //registry.example.com/:_authToken "$NODE_AUTH_TOKEN"
@@ -612,9 +632,9 @@ Use the same pattern when the project has `default:before_script`; put the share
 
 ```yaml
 include:
-  - remote: "https://raw.githubusercontent.com/voidzero-dev/setup-vp/v1.22.0/gitlab/setup-vp.yml"
+  - remote: "https://raw.githubusercontent.com/voidzero-dev/setup-vp/v1.23.1/gitlab/setup-vp.yml"
     inputs:
-      setup-ref: "v1.22.0"
+      setup-ref: "v1.23.1"
       run-install: |
         - cwd: ./packages/app
           args: ['--frozen-lockfile']
@@ -631,9 +651,9 @@ test:
 
 ```yaml
 include:
-  - remote: "https://raw.githubusercontent.com/voidzero-dev/setup-vp/v1.22.0/gitlab/setup-vp.yml"
+  - remote: "https://raw.githubusercontent.com/voidzero-dev/setup-vp/v1.23.1/gitlab/setup-vp.yml"
     inputs:
-      setup-ref: "v1.22.0"
+      setup-ref: "v1.23.1"
       sfw: true
       run-install: "true"
 
@@ -650,9 +670,9 @@ Pass `NODE_AUTH_TOKEN` as a GitLab CI/CD variable and set `registry-url` when th
 
 ```yaml
 include:
-  - remote: "https://raw.githubusercontent.com/voidzero-dev/setup-vp/v1.22.0/gitlab/setup-vp.yml"
+  - remote: "https://raw.githubusercontent.com/voidzero-dev/setup-vp/v1.23.1/gitlab/setup-vp.yml"
     inputs:
-      setup-ref: "v1.22.0"
+      setup-ref: "v1.23.1"
       registry-url: "https://npm.pkg.github.com"
       scope: "@myorg"
 
@@ -683,13 +703,13 @@ test:
 | `package-manager`       | String input: `"true"`, `"false"`, or a YAML mapping of npm, pnpm, yarn, and bun to booleans (Vite+ 0.3.1+)                                                                                                 | Unset (enabled on CI) |
 | `registry-url`          | Optional registry URL to write to a temporary `.npmrc`                                                                                                                                                      |                       |
 | `scope`                 | Optional scope for authenticating against scoped registries                                                                                                                                                 |                       |
-| `setup-ref`             | setup-vp ref used to download the GitLab bootstrap and compiled runtime. Always set it to the same tag as the remote URL; the default is the latest release when the template was published                 | `v1.22.0`             |
+| `setup-ref`             | setup-vp ref used to download the GitLab bootstrap and compiled runtime. Always set it to the same tag as the remote URL; the default is the latest release when the template was published                 | `v1.23.1`             |
 
 ### GitLab Caching and Outputs
 
 GitLab caching and outputs require `v1.21.0` or newer. Use the same version for the remote template and `setup-ref`.
 
-Extend `.setup-vp-cached` to restore and save dependency data and the pinned `sfw` binary through GitLab's native cache. The runtime copies restored data from `.setup-vp-cache/` into the directory reported by `vp pm cache dir`. It saves a snapshot after setup and again in `after_script`, so packages added by later job scripts are included.
+Extend `.setup-vp-cached` to restore and save dependency data and the pinned `sfw` binary through GitLab's native cache. The runtime checks the SFW binary against its pinned SHA-256 digest and runs it from a private temporary directory. It replaces an invalid cached binary with a verified download. The runtime copies restored data from `.setup-vp-cache/` into the directory reported by `vp pm cache dir`. It saves a snapshot after setup and again in `after_script`, so packages added by later job scripts are included.
 
 Set the include input `cache-policy: pull` to restore without uploading a cache. GitLab restores before setup, so this policy must be set in YAML, not changed during a script. Cache snapshots separate OS, architecture, and package manager; the exact lock-file hash determines `SETUP_VP_CACHE_HIT`. A compatible snapshot from an older lock file can still supply packages on a miss.
 
@@ -718,7 +738,7 @@ Include `gitlab/setup-vp-windows.yml` instead of `gitlab/setup-vp.yml` on a Powe
 
 ### GitLab Notes
 
-- Use an exact release tag such as `v1.22.0` in the remote URL. Do not use `main` (mutable) or `v1` (frozen at v1.15.0, no longer updated).
+- Use an exact release tag such as `v1.23.1` in the remote URL. Do not use `main` (mutable) or `v1` (frozen at v1.15.0, no longer updated).
 - Always pin `setup-ref` to the same tag or commit SHA as the remote URL, so the compiled runtime matches the included template.
 - Quote GitLab string inputs such as `run-install: "false"`; unquoted booleans are rejected by GitLab before the setup runtime can parse them.
 - GitLab 17.9+ users can add `integrity` to pin the remote file hash.
@@ -742,7 +762,7 @@ resources:
       type: github
       endpoint: github
       name: voidzero-dev/setup-vp
-      ref: refs/tags/v1.22.0
+      ref: refs/tags/v1.23.1
 
 pool:
   vmImage: ubuntu-latest
@@ -752,7 +772,7 @@ steps:
 
   - template: azure/setup-vp.yml@setupVp
     parameters:
-      setupRef: v1.22.0
+      setupRef: v1.23.1
       nodeVersion: 24.x
       cache: true
       runInstall: true
@@ -762,7 +782,7 @@ steps:
 
 Pin `ref` and `setupRef` to the same exact tag or commit SHA. Do not use the `v1` tag: it is frozen at v1.15.0 and no longer updated.
 
-`setupRef` accepts ASCII letters, digits, underscores, and hyphens, with single dots or slashes between these groups (for example, `v1.22.0` or `refs/tags/v1.22.0`). Other values fail before any bootstrap download. Keep this parameter under maintainer control because it selects code that runs on the agent.
+`setupRef` accepts ASCII letters, digits, underscores, and hyphens, with single dots or slashes between these groups (for example, `v1.23.1` or `refs/tags/v1.23.1`). Other values fail before any bootstrap download. Keep this parameter under maintainer control because it selects code that runs on the agent.
 
 ### Azure Parameters
 
@@ -779,7 +799,7 @@ Pin `ref` and `setupRef` to the same exact tag or commit SHA. Do not use the `v1
 | `authEnv`              | `{}`                  | Extra environment mappings for custom registry secrets, such as `{ PRIVATE_TOKEN: "$(PRIVATE_TOKEN)" }`.                                                                      |
 | `registryUrl`          |                       | Optional registry URL for a temporary `.npmrc`.                                                                                                                               |
 | `scope`                |                       | Optional npm registry scope.                                                                                                                                                  |
-| `setupRef`             | `v1.22.0`             | Ref used to download bootstrap scripts and `dist/azure/index.mjs`. Always set it to the same tag as `ref`; the default is the latest release when the template was published. |
+| `setupRef`             | `v1.23.1`             | Ref used to download bootstrap scripts and `dist/azure/index.mjs`. Always set it to the same tag as `ref`; the default is the latest release when the template was published. |
 | `nodeVersion`          |                       | Select Node.js with `vp env use`; takes precedence over `nodeVersionFile`.                                                                                                    |
 | `nodeManager`          |                       | Control Vite+'s Node.js manager: `false` keeps the agent's Node.js (e.g. from `UseNode@1`); `true` leaves the installer default unchanged; empty lets the installer decide.   |
 | `packageManager`       | Unset (enabled on CI) | Boolean or object mapping npm, pnpm, yarn, and bun to booleans (Vite+ 0.3.1+). Only false entries change modes.                                                               |
@@ -808,9 +828,87 @@ Without `registryUrl`, the runtime preserves existing project `.npmrc` auth entr
 
 - The template supports Microsoft-hosted Linux, macOS, and Windows agents.
 - `Cache@2` restores before `vp install` and saves automatically in a post-job step. It has no supported restore-only input, so Azure does not expose GitHub's `cache-save` control. [Azure pipeline caching](https://learn.microsoft.com/en-us/azure/devops/pipelines/release/caching?view=azure-devops)
-- When `sfw` is enabled for an install, a separate native cache reuses its version/platform-specific binary. Both portable runtimes support full YAML install entries and retry the known `sfw` command-lookup failure once.
+- When `sfw` is enabled for an install, a separate native cache reuses its version/platform-specific binary after a SHA-256 check. All portable runtimes support full YAML install entries and retry the known `sfw` command-lookup failure once.
 - Missing lock files or cache paths degrade to a warning and `SETUP_VP_CACHE_READY=false` instead of failing setup.
 - For Azure Artifacts feeds, compose with Azure's `npmAuthenticate` task and/or pass `registryUrl` plus `NODE_AUTH_TOKEN`.
+
+## CircleCI
+
+setup-vp also provides a CircleCI [URL orb](https://circleci.com/docs/orbs/use/managing-url-orbs-allow-lists/) hosted from this GitHub repository. It supports Linux and macOS executors on CircleCI cloud.
+
+### Basic CircleCI Usage
+
+An organization admin must first allow the orb URL. Open **Organization Settings > Orbs** and add an **Allowed URL Orb prefix**: `https://raw.githubusercontent.com/voidzero-dev/setup-vp/` with **Auth** `None`. A new entry can take a few minutes to apply. Without it, the pipeline fails with `Orb <url> is not permitted by the organization's URL orb allow-list.`
+
+```yaml
+version: 2.1
+
+orbs:
+  setup-vp: https://raw.githubusercontent.com/voidzero-dev/setup-vp/v1.23.1/circleci/setup-vp.yml
+
+jobs:
+  test:
+    docker:
+      - image: cimg/node:24.11
+    steps:
+      - checkout
+      - setup-vp/setup:
+          setup-ref: v1.23.1
+          node-version: "24"
+          cache: true
+      - run: vp run test
+
+workflows:
+  test:
+    jobs: [test]
+```
+
+Pin the orb URL and `setup-ref` to the same exact tag or commit SHA. The orb cannot read its own URL, so `setup-ref` selects the bootstrap script and the runtime bundle separately. CircleCI caches a URL orb for 5 minutes; a branch name in the URL can give a stale orb.
+
+The executor needs Bash, Node.js, and `curl` or `wget`. `cimg/node` and the macOS Xcode images meet this. `cimg/base` has no Node.js, and Alpine images need `bash` installed. Run `checkout` before `setup-vp/setup`.
+
+### CircleCI Parameters
+
+| Parameter               | Default               | Description                                                                                                     |
+| ----------------------- | --------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `version`               | Auto-detected         | Explicit Vite+ version/dist-tag; empty uses the same resolution rules as GitHub and GitLab.                     |
+| `version-file`          |                       | Vite+ version file relative to `working-directory`.                                                             |
+| `node-version`          |                       | Select Node.js with `vp env use`; takes precedence over `node-version-file`.                                    |
+| `node-version-file`     |                       | Node.js version file relative to `working-directory`.                                                           |
+| `working-directory`     | `.`                   | Project directory for lock detection and default `vp install`.                                                  |
+| `run-install`           | `"true"`              | Run `vp install`; a string with `"true"`, `"false"`, or a YAML object/list with `cwd` and `args`.               |
+| `sfw`                   | `false`               | Wrap `vp install` with Socket Firewall Free.                                                                    |
+| `package-manager`       | Unset (enabled on CI) | `"true"`, `"false"`, or a YAML mapping of npm, pnpm, yarn, and bun to booleans (Vite+ 0.3.1+).                  |
+| `node-manager`          |                       | `"false"` keeps the executor image's Node.js; `"true"` or empty leaves the installer default unchanged.         |
+| `registry-url`          |                       | Optional registry URL for a temporary `.npmrc`. The token comes from `NODE_AUTH_TOKEN`.                         |
+| `scope`                 |                       | Optional npm registry scope.                                                                                    |
+| `cache`                 | `false`               | Cache package-manager data with `restore_cache` and `save_cache`.                                               |
+| `cache-save`            | `true`                | Save the cache after `vp install`; `false` restores without saving.                                             |
+| `cache-dependency-path` |                       | Explicit lock file relative to `working-directory`; otherwise auto-detect.                                      |
+| `setup-ref`             | `v1.23.1`             | Ref used to download `circleci/bootstrap.sh` and `dist/circleci/index.mjs`. Always set it to the orb URL's ref. |
+
+Parameter values cannot contain `<<`. The CircleCI compiler expands `<< ... >>` inside values and rejects an unclosed `<<`.
+
+### CircleCI Job Variables
+
+Later steps in the same job can use `vp` and these variables:
+
+| Variable                           | Purpose                                                                           |
+| ---------------------------------- | --------------------------------------------------------------------------------- |
+| `SETUP_VP_INSTALLED_VERSION`       | Installed global Vite+ version (`unknown` when parsing fails).                    |
+| `SETUP_VP_CACHE_HIT`               | `true` when the restored cache matches the lock file, otherwise `false`.          |
+| `SETUP_VP_INSTALLED_NODE_VERSION`  | Node.js version resolved by `vp env current` (Vite+ 0.3.1+, otherwise `unknown`). |
+| `SETUP_VP_PACKAGE_MANAGER_NAME`    | Package manager resolved by `vp env current` (Vite+ 0.3.1+, otherwise `unknown`). |
+| `SETUP_VP_PACKAGE_MANAGER_VERSION` | Version of that package manager (Vite+ 0.3.1+, otherwise `unknown`).              |
+
+### CircleCI Notes
+
+- The orb writes to `$BASH_ENV`, so later steps must run in Bash to see `vp` and the variables.
+- With `cache: true`, the orb stores cache files in `/tmp/setup-vp-circleci/`. You can run `vp check` without changing `.gitignore`.
+- The cache key contains the OS, the architecture, the lock-file type, and the lock-file hash. A changed lock file restores the newest cache for the same OS, architecture, and lock-file type, then saves a new one. Without a lock file, setup continues with a warning and no dependency cache.
+- Setup saves the cache only after its own `vp install`. With `run-install: "false"`, setup restores the cache and does not save it, because CircleCI cannot replace a saved cache after a later install step.
+- For a private registry, set `registry-url` and provide `NODE_AUTH_TOKEN` through a [context](https://circleci.com/docs/guides/security/contexts/) or a project environment variable. The orb does not copy the token to `$BASH_ENV`. Without `registry-url`, existing project `.npmrc` auth entries are preserved.
+- Windows executors, CircleCI server, and the toolchain cache are not supported.
 
 ## Example Workflow
 
@@ -829,7 +927,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: voidzero-dev/setup-vp@v1.22.0
+      - uses: voidzero-dev/setup-vp@v1.23.1
         with:
           node-version: "lts"
           cache: true

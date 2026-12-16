@@ -78,7 +78,9 @@ for (const withSymlink of [false, true]) {
       const secondHash = hash(lockFile);
       assert.notEqual(secondHash, firstHash);
       const second = save();
-      if (second.stderr) console.error(second.stderr.trim());
+      if (second.stderr) {
+        console.error(second.stderr.trim());
+      }
 
       // save-cache currently catches copy errors and exits 0. Check the actual
       // snapshot, so the job fails even if its runtime exit code is successful.

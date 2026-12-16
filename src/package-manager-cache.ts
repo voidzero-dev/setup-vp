@@ -4,6 +4,7 @@ import { getExecOutput } from "@actions/exec";
 import { lstatSync, realpathSync, rmSync } from "node:fs";
 import {
   createPackageManagerCachePlan,
+  PackageManagerCachePlanSchema,
   validatePackageManager,
 } from "./ci/package-manager-cache.js";
 import type { PackageManagerCachePlan } from "./ci/package-manager-cache.js";
@@ -19,7 +20,9 @@ export async function restorePackageManagerCache(
   setOutput(Outputs.PackageManagerCacheHit, false);
   saveState(State.PackageManagerCachePlan, "");
   saveState(State.PackageManagerCacheHit, "");
-  if (!toolchain) return;
+  if (!toolchain) {
+    return;
+  }
   let restorePlan: PackageManagerCachePlan | undefined;
   try {
     const [dirsOutput, envOutput] = await Promise.all([
@@ -31,7 +34,9 @@ export async function restorePackageManagerCache(
       getExecOutput("vp", ENV_CURRENT_ARGS, { cwd: projectDir, silent: true }),
     ]);
     const dirs = parseVitePlusDirs(dirsOutput.stdout);
-    if (!dirs || realpathSync(dirs.data) !== realpathSync(toolchain.data)) return;
+    if (!dirs || realpathSync(dirs.data) !== realpathSync(toolchain.data)) {
+      return;
+    }
     const plan = createPackageManagerCachePlan(toolchain, envOutput.stdout, projectDir);
     if (!plan) {
       info(
@@ -60,17 +65,23 @@ export async function restorePackageManagerCache(
       `Package manager cache ${key ? "did not pass validation" : "not found"}: ${plan.name}@${plan.version}`,
     );
   } catch (error) {
-    if (restorePlan) rmSync(restorePlan.path, { recursive: true, force: true });
+    if (restorePlan) {
+      rmSync(restorePlan.path, { recursive: true, force: true });
+    }
     warning(`Package manager cache restore failed; using normal installation: ${String(error)}`);
   }
 }
 
 export async function savePackageManagerCache(): Promise<void> {
-  if (getState(State.PackageManagerCacheHit) === "true") return;
+  if (getState(State.PackageManagerCacheHit) === "true") {
+    return;
+  }
   const state = getState(State.PackageManagerCachePlan);
-  if (!state) return;
+  if (!state) {
+    return;
+  }
   try {
-    const plan = JSON.parse(state) as PackageManagerCachePlan;
+    const plan = PackageManagerCachePlanSchema.parse(JSON.parse(state));
     if (!validatePackageManager(plan)) {
       info("Package manager cache save skipped: the installation did not pass validation.");
       return;

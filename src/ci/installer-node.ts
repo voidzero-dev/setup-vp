@@ -1,4 +1,5 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { readFileIfExists } from "./fs.js";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveProjectNodeVersion } from "./project-node-version.js";
@@ -28,18 +29,18 @@ export function createInstallerNodeContext(
     },
     resolvedVersion(): string | undefined {
       // Automatic project selection must retain its normal directory scope.
-      if (!nodeVersion || nodeManager === false) return undefined;
-      try {
-        const version = readFileSync(resultFile, "utf8").trim();
-        if (!EXACT_NODE_VERSION_RE.test(version)) {
-          throw new Error(`Invalid Node.js version from the Vite+ installer: ${version}`);
-        }
-        return version;
-      } catch (error) {
-        // Older releases do not write a result; retain the original selector.
-        if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-        throw error;
+      if (!nodeVersion || nodeManager === false) {
+        return undefined;
       }
+      // Older releases do not write a result; retain the original selector.
+      const version = readFileIfExists(resultFile)?.trim();
+      if (version === undefined) {
+        return undefined;
+      }
+      if (!EXACT_NODE_VERSION_RE.test(version)) {
+        throw new Error(`Invalid Node.js version from the Vite+ installer: ${version}`);
+      }
+      return version;
     },
     dispose(): void {
       rmSync(directory, { recursive: true, force: true });

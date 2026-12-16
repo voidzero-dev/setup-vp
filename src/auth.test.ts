@@ -10,8 +10,8 @@ vi.mock("@actions/core", () => ({
   exportVariable: vi.fn(),
 }));
 
-vi.mock("node:fs", async () => {
-  const actual = await vi.importActual<typeof import("node:fs")>("node:fs");
+vi.mock(import("node:fs"), async (importOriginal) => {
+  const actual = await importOriginal();
   return {
     ...actual,
     existsSync: vi.fn(),
@@ -106,7 +106,7 @@ describe("configAuthentication", () => {
 
     configAuthentication("https://registry.npmjs.org/");
 
-    const written = vi.mocked(writeFileSync).mock.calls[0]![1] as string;
+    const written = vi.mocked(writeFileSync).mock.calls[0][1];
     expect(written).toContain("always-auth=true");
     expect(written).not.toContain("https://old.reg/");
     expect(written).toContain("registry=https://registry.npmjs.org/");
@@ -124,7 +124,7 @@ describe("configAuthentication", () => {
 
     configAuthentication("https://registry.npmjs.org/");
 
-    const written = vi.mocked(writeFileSync).mock.calls[0]![1] as string;
+    const written = vi.mocked(writeFileSync).mock.calls[0][1];
     expect(written).not.toContain("old-token");
     expect(written).toContain("other-config=true");
     expect(written).toContain("//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}");
@@ -136,7 +136,7 @@ describe("configAuthentication", () => {
 
     configAuthentication("https://registry.npmjs.org/");
 
-    const written = vi.mocked(writeFileSync).mock.calls[0]![1] as string;
+    const written = vi.mocked(writeFileSync).mock.calls[0][1];
     expect(written).toContain("always-auth=true");
     expect(written).not.toContain("https://old.reg/");
   });
@@ -146,7 +146,7 @@ describe("configAuthentication", () => {
 
     configAuthentication("https://npm.pkg.github.com.evil.example");
 
-    const written = vi.mocked(writeFileSync).mock.calls[0]![1] as string;
+    const written = vi.mocked(writeFileSync).mock.calls[0][1];
     // Should NOT have scoped registry — the host doesn't match exactly
     expect(written).not.toContain("@voidzero-dev:");
   });
@@ -188,6 +188,14 @@ describe("configAuthentication", () => {
   });
 });
 
+function mockNoNpmrc(): void {
+  vi.mocked(readFileSync).mockImplementation(() => {
+    const err = Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+    throw err;
+  });
+  vi.mocked(existsSync).mockReturnValue(false);
+}
+
 describe("propagateProjectNpmrcAuth", () => {
   const runnerTemp = resolve("/tmp/runner");
   const projectDir = resolve("/workspace/project");
@@ -196,22 +204,18 @@ describe("propagateProjectNpmrcAuth", () => {
 
   function mockNpmrc(content: string, supplemental?: string): void {
     vi.mocked(readFileSync).mockImplementation((p) => {
-      if (p === npmrcPath) return content;
-      if (p === supplementalPath && supplemental !== undefined) return supplemental;
+      if (p === npmrcPath) {
+        return content;
+      }
+      if (p === supplementalPath && supplemental !== undefined) {
+        return supplemental;
+      }
       const err = Object.assign(new Error("ENOENT"), { code: "ENOENT" });
       throw err;
     });
     vi.mocked(existsSync).mockImplementation(
       (p) => p === supplementalPath && supplemental !== undefined,
     );
-  }
-
-  function mockNoNpmrc(): void {
-    vi.mocked(readFileSync).mockImplementation(() => {
-      const err = Object.assign(new Error("ENOENT"), { code: "ENOENT" });
-      throw err;
-    });
-    vi.mocked(existsSync).mockReturnValue(false);
   }
 
   beforeEach(() => {

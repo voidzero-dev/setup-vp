@@ -1,13 +1,12 @@
+import manifest from "../package.json" with { type: "json" };
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vite-plus/test";
 
-const { version } = JSON.parse(
-  readFileSync(new URL("../package.json", import.meta.url), "utf8"),
-) as { version: string };
+const { version } = manifest;
 const releaseRef = `v${version}`;
 
 describe("release bootstrap defaults", () => {
-  it.each(["gitlab/bootstrap.sh", "azure/bootstrap.sh"])(
+  it.each(["gitlab/bootstrap.sh", "azure/bootstrap.sh", "circleci/bootstrap.sh"])(
     "%s defaults to the package.json release",
     (file) => {
       const script = readFileSync(new URL(`../${file}`, import.meta.url), "utf8");

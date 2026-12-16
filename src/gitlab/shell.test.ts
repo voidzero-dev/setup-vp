@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import { commandPath, exportShellEnv, shellQuote } from "./shell.js";
 
-const tempDirs: string[] = [];
+const tempDirs: Array<string> = [];
 
 function tempDir(): string {
   const dir = mkdtempSync(path.join(tmpdir(), "setup-vp-test-"));
@@ -31,7 +31,7 @@ describe("GitLab shell helpers", () => {
   it("quotes shell environment values", () => {
     expect(shellQuote("plain")).toBe("'plain'");
     expect(shellQuote("has spaces")).toBe("'has spaces'");
-    expect(shellQuote("it's ok")).toBe("'it'\\''s ok'");
+    expect(shellQuote("it's ok")).toBe(String.raw`'it'\''s ok'`);
   });
 
   it("appends shell exports when an env file is configured", () => {

@@ -1,29 +1,43 @@
-import { execFileSync, type ExecFileSyncOptionsWithStringEncoding } from "node:child_process";
+import { execFileSync } from "node:child_process";
+import type { ExecFileSyncOptionsWithStringEncoding } from "node:child_process";
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 
-interface PackageJson {
-  name?: string;
-  version?: string;
-  dependencies?: Record<string, string>;
+import { z } from "zod/mini";
+import { stringField } from "./object.js";
+
+const PayloadManifest = z.object({
+  name: z.string(),
+  version: z.string(),
+  dependencies: z.record(z.string(), z.string()),
+});
+
+function readPayloadManifest(path: string) {
+  return PayloadManifest.safeParse(JSON.parse(readFileSync(path, "utf8"))).data;
 }
 
 export function hasVitePlusDependencies(versionDir: string, version: string): boolean {
-  const wrapper = JSON.parse(readFileSync(join(versionDir, "package.json"), "utf8")) as PackageJson;
+  const wrapper = readPayloadManifest(join(versionDir, "package.json"));
   if (
-    wrapper.name !== "vp-global" ||
+    wrapper?.name !== "vp-global" ||
     wrapper.version !== version ||
-    wrapper.dependencies?.["vite-plus"] !== version
+    wrapper.dependencies["vite-plus"] !== version
   ) {
     return false;
   }
   const packageFile = realpathSync(join(versionDir, "node_modules", "vite-plus", "package.json"));
-  if (!isInside(versionDir, packageFile)) return false;
-  const pkg = JSON.parse(readFileSync(packageFile, "utf8")) as PackageJson;
-  if (pkg.name !== "vite-plus" || pkg.version !== version || !pkg.dependencies) return false;
+  if (!isInside(versionDir, packageFile)) {
+    return false;
+  }
+  const pkg = readPayloadManifest(packageFile);
+  if (pkg?.name !== "vite-plus" || pkg.version !== version) {
+    return false;
+  }
   const packageRequire = createRequire(packageFile);
-  if (!statSync(join(dirname(packageFile), "dist", "bin.js")).isFile()) return false;
+  if (!statSync(join(dirname(packageFile), "dist", "bin.js")).isFile()) {
+    return false;
+  }
 
   // Follow pnpm's dependency links without executing JS or relying on packages
   // exporting package.json. Do not accept dependencies from outside this install.
@@ -48,7 +62,9 @@ export function hasVitePlusNativeBinding(
   const loader = realpathSync(
     join(versionDir, "node_modules", "vite-plus", "binding", "index.cjs"),
   );
-  if (!isInside(versionDir, loader) || !statSync(loader).isFile()) return false;
+  if (!isInside(versionDir, loader) || !statSync(loader).isFile()) {
+    return false;
+  }
 
   // Let the installed loader select the platform, architecture, and libc.
   // A child process isolates native load failures from the action runtime.
@@ -66,11 +82,17 @@ process.stdout.write(JSON.stringify(Object.keys(require.cache).filter(file => fi
     }),
   );
   // A binding from another installation must not hide a damaged active one.
-  if (!Array.isArray(files) || files.length === 0) return false;
+  if (!Array.isArray(files) || files.length === 0) {
+    return false;
+  }
   return files.every((file) => {
-    if (typeof file !== "string" || !isAbsolute(file)) return false;
+    if (typeof file !== "string" || !isAbsolute(file)) {
+      return false;
+    }
     const binding = realpathSync(file);
-    if (!isInside(versionDir, binding)) return false;
+    if (!isInside(versionDir, binding)) {
+      return false;
+    }
     return !previewVersion || bindingVersionMatches(versionDir, binding, previewVersion);
   });
 }
@@ -79,10 +101,12 @@ function bindingVersionMatches(root: string, file: string, version: string): boo
   for (let dir = dirname(file); isInside(root, dir); dir = dirname(dir)) {
     const manifest = join(dir, "package.json");
     if (existsSync(manifest)) {
-      const pkg = JSON.parse(readFileSync(manifest, "utf8")) as PackageJson;
-      return pkg.version === version;
+      const pkg: unknown = JSON.parse(readFileSync(manifest, "utf8"));
+      return stringField(pkg, "version") === version;
     }
-    if (dir === root) break;
+    if (dir === root) {
+      break;
+    }
   }
   return false;
 }

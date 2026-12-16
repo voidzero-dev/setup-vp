@@ -1,0 +1,133 @@
+# The CircleCI E2E test project uses this file as its `.circleci/config.yml`.
+# `.github/workflows/circleci-e2e.yml` starts a pipeline with `setup-ref`.
+# One parameter selects the orb YAML, the bootstrap script, and the runtime bundle.
+version: 2.1
+
+parameters:
+  setup-ref:
+    type: string
+    default: main
+
+orbs:
+  setup-vp: https://raw.githubusercontent.com/voidzero-dev/setup-vp/<< pipeline.parameters.setup-ref >>/circleci/setup-vp.yml
+
+commands:
+  check:
+    steps:
+      - run:
+          name: Check Vite+ in a later step
+          command: |
+            test ! -e .setup-vp
+            test ! -e .setup-vp-cache
+            vp --version
+            node -e "require('is-number')"
+            echo "setup-ref: << pipeline.parameters.setup-ref >>"
+            echo "SETUP_VP_INSTALLED_VERSION=$SETUP_VP_INSTALLED_VERSION"
+            echo "SETUP_VP_CACHE_HIT=$SETUP_VP_CACHE_HIT"
+            test -n "$SETUP_VP_INSTALLED_VERSION"
+  # Give the lock file a hash that no earlier pipeline used, so that its cache key is new.
+  # Jobs with the same `suite` in one workflow get the same key. Other suites get a different key.
+  # The package name changes in both files. If only the lock file changed, the install would
+  # write the old name back, and the saved cache would not match the key.
+  use-new-lock-file:
+    parameters:
+      suite:
+        type: string
+    steps:
+      - run:
+          name: Change the lock file hash
+          command: |
+            node -e "
+              const fs = require('node:fs');
+              const name = 'e2e-<< parameters.suite >>-' + process.env.CIRCLE_WORKFLOW_ID;
+              for (const file of ['package.json', 'package-lock.json']) {
+                const json = JSON.parse(fs.readFileSync(file, 'utf8'));
+                json.name = name;
+                if (json.packages) json.packages[''].name = name;
+                fs.writeFileSync(file, JSON.stringify(json, null, 2) + '\n');
+              }
+            "
+
+jobs:
+  # The key is new in each workflow, so a cache from an earlier pipeline cannot be an exact hit.
+  # The first run must miss. Then the hit in `cache-hit` proves that this runtime saved the cache.
+  install:
+    docker:
+      - image: cimg/node:24.11
+    steps:
+      - checkout
+      - use-new-lock-file:
+          suite: install
+      - setup-vp/setup:
+          setup-ref: << pipeline.parameters.setup-ref >>
+          cache: true
+      - check
+      - run:
+          name: Check the cache miss
+          command: test "$SETUP_VP_CACHE_HIT" = false
+  # This job runs after `install` has saved the cache, so the exact key must hit.
+  cache-hit:
+    docker:
+      - image: cimg/node:24.11
+    steps:
+      - checkout
+      - use-new-lock-file:
+          suite: install
+      - setup-vp/setup:
+          setup-ref: << pipeline.parameters.setup-ref >>
+          cache: true
+      - check
+      - run:
+          name: Check the cache hit
+          command: test "$SETUP_VP_CACHE_HIT" = true
+  # CircleCI never replaces a saved key, and an install step after setup runs after save_cache.
+  # So with no install in setup, setup must only restore: it saves no cache for a new lock file.
+  no-install:
+    docker:
+      - image: cimg/node:24.11
+    steps:
+      - checkout
+      - use-new-lock-file:
+          suite: no-install
+      - setup-vp/setup:
+          setup-ref: << pipeline.parameters.setup-ref >>
+          cache: true
+          run-install: "false"
+      - run:
+          name: Check that setup left no path for save_cache
+          command: |
+            echo "SETUP_VP_CACHE_HIT=$SETUP_VP_CACHE_HIT"
+            test "$SETUP_VP_CACHE_HIT" = false
+            test ! -e /tmp/setup-vp-circleci/snapshot
+      - run:
+          name: Install after setup
+          command: |
+            vp install
+            node -e "require('is-number')"
+  # This job runs after `no-install`. A cache that `no-install` saved would be an exact hit.
+  no-install-saved-nothing:
+    docker:
+      - image: cimg/node:24.11
+    steps:
+      - checkout
+      - use-new-lock-file:
+          suite: no-install
+      - setup-vp/setup:
+          setup-ref: << pipeline.parameters.setup-ref >>
+          cache: true
+          run-install: "false"
+      - run:
+          name: Check that the earlier job saved no cache
+          command: |
+            echo "SETUP_VP_CACHE_HIT=$SETUP_VP_CACHE_HIT"
+            test "$SETUP_VP_CACHE_HIT" = false
+
+workflows:
+  e2e:
+    jobs:
+      - install
+      - cache-hit:
+          requires: [install]
+      - no-install
+      - no-install-saved-nothing:
+          requires: [no-install]

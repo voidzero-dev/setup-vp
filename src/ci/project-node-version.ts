@@ -1,5 +1,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { nodeRuntimeVersions } from "./node-version-file.js";
+import { stringField } from "./object.js";
 import { normalizeRange } from "verkit";
 
 const VERSION_PREFIX_RE = /^v/;
@@ -15,13 +17,18 @@ export function resolveProjectNodeVersion(projectDir: string): string | undefine
     const candidates = [nodeVersion, runtime, engine, nvmrc];
     for (const candidate of candidates) {
       const version = normalize(candidate);
-      if (version) return version;
+      if (version) {
+        return version;
+      }
     }
     // An invalid declaration falls back to LTS, not a different parent project.
-    if (runtime !== undefined || candidates.some((value) => value !== undefined && value !== ""))
+    if (runtime !== undefined || candidates.some((value) => value !== undefined && value !== "")) {
       return undefined;
+    }
     const parent = dirname(directory);
-    if (parent === directory) return undefined;
+    if (parent === directory) {
+      return undefined;
+    }
     directory = parent;
   }
 }
@@ -37,15 +44,8 @@ function read(file: string): string | undefined {
 
 function packageVersions(content?: string): [string | undefined, string | undefined] {
   try {
-    const pkg = JSON.parse(content || "{}");
-    const runtime = pkg?.devEngines?.runtime;
-    const entries = Array.isArray(runtime) ? runtime : [runtime];
-    const version = entries.find((entry) => entry?.name === "node")?.version;
-    const engine = pkg?.engines?.node;
-    return [
-      typeof version === "string" ? version : undefined,
-      typeof engine === "string" ? engine : undefined,
-    ];
+    const pkg: unknown = JSON.parse(content || "{}");
+    return [nodeRuntimeVersions(pkg)[0], stringField(pkg, "engines", "node")];
   } catch {
     return [undefined, undefined];
   }
@@ -54,17 +54,25 @@ function packageVersions(content?: string): [string | undefined, string | undefi
 function parseNvmrc(content?: string): string | undefined {
   const lines = content
     ?.split("\n")
-    .map((line) => line.split("#")[0]!.trim())
+    .map((line) => line.split("#")[0].trim())
     .filter((line) => line && !line.includes("="));
-  if (lines?.length !== 1) return undefined;
-  const version = lines[0]!;
-  if (["iojs", "system", "default"].includes(version)) return undefined;
+  if (lines?.length !== 1) {
+    return undefined;
+  }
+  const version = lines[0];
+  if (["iojs", "system", "default"].includes(version)) {
+    return undefined;
+  }
   return version === "node" || version === "stable" ? "latest" : version;
 }
 
 function normalize(value?: string): string | undefined {
   const version = value?.trim().replace(VERSION_PREFIX_RE, "");
-  if (!version) return undefined;
-  if (NODE_VERSION_ALIAS_RE.test(version) || normalizeRange(version)) return version;
+  if (!version) {
+    return undefined;
+  }
+  if (NODE_VERSION_ALIAS_RE.test(version) || normalizeRange(version)) {
+    return version;
+  }
   return undefined;
 }

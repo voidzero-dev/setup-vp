@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-vi.mock("@actions/core", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@actions/core")>();
+vi.mock(import("@actions/core"), async (importOriginal) => {
+  const actual = await importOriginal();
   return {
     ...actual,
     getState: vi.fn(() => "true"),
@@ -98,13 +98,13 @@ describe("runMain toolchain cache", () => {
         projectDir: tmpdir(),
       });
       expect(vi.mocked(restoreToolchainCache).mock.invocationCallOrder[0]).toBeLessThan(
-        vi.mocked(installVitePlus).mock.invocationCallOrder[0]!,
+        vi.mocked(installVitePlus).mock.invocationCallOrder[0],
       );
       expect(restorePackageManagerCache).toHaveBeenCalledWith(tmpdir(), plan);
-      const call = vi.mocked(installVitePlus).mock.calls[0]!;
+      const call = vi.mocked(installVitePlus).mock.calls[0];
       expect(call[1]).toEqual(hit ? plan : undefined);
       expect(vi.mocked(installVitePlus).mock.invocationCallOrder[0]).toBeLessThan(
-        vi.mocked(restorePackageManagerCache).mock.invocationCallOrder[0]!,
+        vi.mocked(restorePackageManagerCache).mock.invocationCallOrder[0],
       );
     },
   );
@@ -161,12 +161,23 @@ describe("runMain sfw", () => {
   });
 });
 
-function callOrder(mock: { calls: unknown[][]; invocationCallOrder: number[] }, args: string) {
+function callOrder(
+  mock: { calls: Array<Array<unknown>>; invocationCallOrder: Array<number> },
+  args: string,
+) {
   const index = mock.calls.findIndex(
     (call) => Array.isArray(call[1]) && call[1].join(" ") === args,
   );
   expect(index, args).not.toBe(-1);
-  return mock.invocationCallOrder[index]!;
+  return mock.invocationCallOrder[index];
+}
+
+function mockVp(version: string, envCurrent: () => string) {
+  vi.mocked(getExecOutput).mockImplementation(async (_command, args) => ({
+    exitCode: 0,
+    stdout: args?.[0] === "env" ? envCurrent() : `vp v${version}`,
+    stderr: "",
+  }));
 }
 
 describe("runMain environment outputs", () => {
@@ -181,14 +192,6 @@ describe("runMain environment outputs", () => {
     },
   });
   const outputNames = ["node-version", "package-manager", "package-manager-version"];
-
-  function mockVp(version: string, envCurrent: () => string) {
-    vi.mocked(getExecOutput).mockImplementation(async (_command, args) => ({
-      exitCode: 0,
-      stdout: args?.[0] === "env" ? envCurrent() : `vp v${version}`,
-      stderr: "",
-    }));
-  }
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -242,7 +245,9 @@ describe("runMain environment outputs", () => {
       expect.anything(),
     );
     expect(setOutput).toHaveBeenCalledWith("version", "0.3.0");
-    for (const name of outputNames) expect(setOutput).toHaveBeenCalledWith(name, "unknown");
+    for (const name of outputNames) {
+      expect(setOutput).toHaveBeenCalledWith(name, "unknown");
+    }
   });
 
   it("reports unknown versions when vp env current fails", async () => {
@@ -253,7 +258,9 @@ describe("runMain environment outputs", () => {
     await runMain(inputs(false, true));
 
     expect(warning).toHaveBeenCalledWith(expect.stringContaining("vp env current failed"));
-    for (const name of outputNames) expect(setOutput).toHaveBeenCalledWith(name, "unknown");
+    for (const name of outputNames) {
+      expect(setOutput).toHaveBeenCalledWith(name, "unknown");
+    }
   });
 });
 

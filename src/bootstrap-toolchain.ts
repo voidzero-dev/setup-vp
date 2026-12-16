@@ -14,7 +14,9 @@ export async function bootstrapToolchain(
   cwd: string,
 ): Promise<VitePlusBinDirs | undefined> {
   const current = join(plan.data, "current");
-  if (lstatSync(current, { throwIfNoEntry: false })) return;
+  if (lstatSync(current, { throwIfNoEntry: false })) {
+    return;
+  }
   const windows = process.platform === "win32";
   const binaryName = windows ? "vp.exe" : "vp";
   const bootstrapDir = mkdtempSync(join(tmpdir(), "setup-vp-bootstrap-"));
@@ -23,14 +25,14 @@ export async function bootstrapToolchain(
     // installer's standalone-binary handoff without changing the cached marker.
     const binary = join(bootstrapDir, binaryName);
     copyFileSync(join(plan.payload, "bin", binaryName), binary);
-    const bootstrapEnv: Record<string, string> = {
-      ...env,
-      VP_SELF_SETUP_SHELL: windows ? "powershell" : "sh",
-      // The action exports PATH for this process and later workflow steps.
-      // Avoid shell-profile edits and a PowerShell process to change user PATH.
-      VP_SELF_SETUP_NO_MODIFY_PATH: "1",
-    };
-    if (windows && !bootstrapEnv.VP_SHELL) bootstrapEnv.VP_SHELL = "powershell";
+    const bootstrapEnv = { ...env };
+    bootstrapEnv.VP_SELF_SETUP_SHELL = windows ? "powershell" : "sh";
+    // The action exports PATH for this process and later workflow steps.
+    // Avoid shell-profile edits and a PowerShell process to change user PATH.
+    bootstrapEnv.VP_SELF_SETUP_NO_MODIFY_PATH = "1";
+    if (windows && !bootstrapEnv.VP_SHELL) {
+      bootstrapEnv.VP_SHELL = "powershell";
+    }
     delete bootstrapEnv.VP_SELF_SETUP_SUPPORT_CHECK;
     delete bootstrapEnv.VP_DUMP_DIRS;
     await exec(binary, [], { cwd, env: bootstrapEnv });

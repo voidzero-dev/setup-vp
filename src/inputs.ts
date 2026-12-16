@@ -1,6 +1,5 @@
 import { getInput, getBooleanInput } from "@actions/core";
 import { parse as parseYaml } from "yaml";
-import { z } from "zod/mini";
 import { parsePackageManager } from "./ci/package-manager.js";
 import { parseNodeManager } from "./ci/node-manager.js";
 import type { Inputs, RunInstall } from "./types.js";
@@ -31,13 +30,14 @@ export function getInputs(): Inputs {
     cache: getBooleanInput("cache"),
     cacheToolchain: getBooleanInput("cache-toolchain"),
     cacheSave: getBooleanInput("cache-save"),
+    cachePrune: getBooleanInput("cache-prune"),
     cacheDependencyPath: getInput("cache-dependency-path") || undefined,
     registryUrl: getInput("registry-url") || undefined,
     scope: getInput("scope") || undefined,
   };
 }
 
-function parseRunInstall(input: string): RunInstall[] {
+function parseRunInstall(input: string): Array<RunInstall> {
   if (!input || input === "false" || input === "null") {
     return [];
   }
@@ -50,18 +50,18 @@ function parseRunInstall(input: string): RunInstall[] {
   // Parse YAML/JSON input
   const parsed: unknown = parseYaml(input);
 
-  try {
-    const result = RunInstallInputSchema.parse(parsed);
-    if (!result) return [];
-    if (result === true) return [{}];
-    if (Array.isArray(result)) return result;
-    return [result];
-  } catch (error) {
-    if (error instanceof z.core.$ZodError) {
-      throw new Error(
-        `Invalid run-install input: ${error.issues.map((e) => e.message).join(", ")}`,
-      );
-    }
-    throw error;
+  const result = RunInstallInputSchema.safeParse(parsed);
+  if (!result.success) {
+    throw new Error(
+      `Invalid run-install input: ${result.error.issues.map((issue) => issue.message).join(", ")}`,
+      { cause: result.error },
+    );
   }
+  if (!result.data) {
+    return [];
+  }
+  if (result.data === true) {
+    return [{}];
+  }
+  return Array.isArray(result.data) ? result.data : [result.data];
 }

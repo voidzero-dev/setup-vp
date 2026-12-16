@@ -1,36 +1,36 @@
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
+import { isMapping } from "./object.js";
 import { isWindows } from "./platform.js";
 import { runWithOutput } from "./process.js";
 import type { InstallCommand, RunInstallEntry, RunInstallInput } from "./types.js";
 
 const VP_NOT_FOUND_RE = /Command 'vp' not found in PATH/;
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+function isStringArray(value: unknown): value is Array<string> {
+  return Array.isArray(value) && value.every((item: unknown) => typeof item === "string");
 }
 
 function validateRunInstallEntry(value: unknown): RunInstallEntry {
-  if (!isRecord(value)) {
+  if (!isMapping(value)) {
     throw new Error("run-install entries must be objects");
   }
 
-  for (const key of Object.keys(value)) {
-    if (key !== "cwd" && key !== "args") {
-      throw new Error(`unsupported run-install key: ${key}`);
-    }
+  const unsupportedKey = Object.keys(value).find((key) => !["cwd", "args"].includes(key));
+  if (unsupportedKey !== undefined) {
+    throw new Error(`unsupported run-install key: ${unsupportedKey}`);
   }
 
   const entry: RunInstallEntry = {};
-  if (value.cwd !== undefined) {
+  if ("cwd" in value && value.cwd !== undefined) {
     if (typeof value.cwd !== "string") {
       throw new Error("run-install.cwd must be a string");
     }
     entry.cwd = value.cwd;
   }
 
-  if (value.args !== undefined) {
-    if (!Array.isArray(value.args) || value.args.some((arg) => typeof arg !== "string")) {
+  if ("args" in value && value.args !== undefined) {
+    if (!isStringArray(value.args)) {
       throw new Error("run-install.args must be an array of strings");
     }
     entry.args = value.args;
@@ -40,23 +40,31 @@ function validateRunInstallEntry(value: unknown): RunInstallEntry {
 }
 
 function validateRunInstallInput(value: unknown): RunInstallInput {
-  if (value === null || typeof value === "boolean") return value;
-  if (Array.isArray(value)) return value.map(validateRunInstallEntry);
+  if (value === null || typeof value === "boolean") {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value.map(validateRunInstallEntry);
+  }
   return validateRunInstallEntry(value);
 }
 
-export function parseFlowArray(value: string): string[] {
+export function parseFlowArray(value: string): Array<string> {
   const parsed: unknown = parseYaml(value);
-  if (!Array.isArray(parsed) || parsed.some((item) => typeof item !== "string")) {
+  if (!isStringArray(parsed)) {
     throw new Error("args must be an array of strings");
   }
   return parsed;
 }
 
-export function parseRunInstall(value: string): RunInstallEntry[] {
+export function parseRunInstall(value: string): Array<RunInstallEntry> {
   const parsed = validateRunInstallInput(parseYaml(value) ?? null);
-  if (!parsed) return [];
-  if (parsed === true) return [{}];
+  if (!parsed) {
+    return [];
+  }
+  if (parsed === true) {
+    return [{}];
+  }
   return Array.isArray(parsed) ? parsed : [parsed];
 }
 
@@ -68,7 +76,7 @@ export function isSfwVpNotFoundFlake(stdout: string, stderr: string): boolean {
 }
 
 export async function runInstall(
-  entries: RunInstallEntry[],
+  entries: Array<RunInstallEntry>,
   projectDir: string,
   installCommand: InstallCommand,
   env: NodeJS.ProcessEnv = process.env,
@@ -78,7 +86,7 @@ export async function runInstall(
   delete installEnv.SETUP_VP_ENV_FILE;
   const execute = options.execute ?? runWithOutput;
   const { executable, sfw } = installCommand;
-  const failures: string[] = [];
+  const failures: Array<string> = [];
 
   for (const entry of entries) {
     const cwd = entry.cwd ? path.resolve(projectDir, entry.cwd) : projectDir;
@@ -116,5 +124,7 @@ export async function runInstall(
       failures.push(`${label}: ${String(error)}`);
     }
   }
-  if (failures.length) throw new Error(failures.join("\n"));
+  if (failures.length) {
+    throw new Error(failures.join("\n"));
+  }
 }

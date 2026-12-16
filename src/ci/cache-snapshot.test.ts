@@ -1,3 +1,4 @@
+import type fsModule from "node:fs";
 import { createHash } from "node:crypto";
 import {
   mkdtempSync,
@@ -21,14 +22,16 @@ import { restoreCacheSnapshot } from "./cache-snapshot.js";
 import { isWindows } from "./platform.js";
 
 vi.mock("node:fs", async (importOriginal) => {
-  const fs = await importOriginal<typeof import("node:fs")>();
+  const fs = await importOriginal<typeof fsModule>();
   return { ...fs, statSync: vi.fn(fs.statSync) };
 });
 
-const directories: string[] = [];
+const directories: Array<string> = [];
 afterEach(() => {
   vi.mocked(statSync).mockReset();
-  for (const dir of directories.splice(0)) rmSync(dir, { recursive: true, force: true });
+  for (const dir of directories.splice(0)) {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 function fixture() {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), "setup-vp-cache-")));
@@ -185,7 +188,7 @@ describe("GitLab cache snapshots", () => {
     restoreCacheSnapshot(metadata, cache, warn).save();
     rmSync(store, { recursive: true });
 
-    const fs = await vi.importActual<typeof import("node:fs")>("node:fs");
+    const fs = await vi.importActual<typeof fsModule>("node:fs");
     vi.mocked(statSync).mockImplementation((file, options) => {
       if (file === cachedLink) {
         throw Object.assign(new Error("operation not permitted, stat cached link"), {
@@ -285,7 +288,9 @@ describe("GitLab cache snapshots", () => {
       restoreCacheSnapshot(metadata, cache, warn).save();
 
       unlinkSync(entry);
-      if (entryKind === "directory") mkdirSync(entry);
+      if (entryKind === "directory") {
+        mkdirSync(entry);
+      }
       const valuePath = entryKind === "file" ? entry : path.join(entry, "value");
       const externalValuePath = entryKind === "file" ? target : path.join(target, "value");
       writeFileSync(valuePath, "new value");

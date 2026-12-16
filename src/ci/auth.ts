@@ -11,7 +11,7 @@ const RESERVED_ENV_NAME_RE = /^(?:PATH|HOME|USERPROFILE|TMPDIR|CI)$/i;
 const RESERVED_ENV_PREFIX_RE = /^(?:SETUP_VP_|RUNNER_|GITHUB_|CI_|SYSTEM_|AGENT_|BUILD_|RELEASE_)/i;
 const URL_PROTOCOL_RE = /^\w+:/;
 
-function readUserConfigLines(env: RuntimeEnv, replacedKeys: Set<string>): string[] {
+function readUserConfigLines(env: RuntimeEnv, replacedKeys: Set<string>): Array<string> {
   const homeDir = env.HOME || env.USERPROFILE;
   const file =
     env.NPM_CONFIG_USERCONFIG ||
@@ -20,11 +20,13 @@ function readUserConfigLines(env: RuntimeEnv, replacedKeys: Set<string>): string
   const contents = file ? readNpmrc(file) : "";
   return contents
     .split(LINE_BREAK_RE)
-    .filter((line) => !replacedKeys.has(line.split("=")[0]!.trim().toLowerCase()));
+    .filter((line) => !replacedKeys.has(line.split("=")[0].trim().toLowerCase()));
 }
 
 export function isReservedAuthVariable(name: string): boolean {
-  if (["GITHUB_TOKEN", "CI_JOB_TOKEN", "SYSTEM_ACCESSTOKEN"].includes(name)) return false;
+  if (["GITHUB_TOKEN", "CI_JOB_TOKEN", "SYSTEM_ACCESSTOKEN"].includes(name)) {
+    return false;
+  }
   return RESERVED_ENV_NAME_RE.test(name) || RESERVED_ENV_PREFIX_RE.test(name);
 }
 
@@ -51,12 +53,16 @@ export function configureAuth(
   projectDir?: string,
 ): string | undefined {
   if (!registryUrlInput) {
-    if (!projectDir) return;
+    if (!projectDir) {
+      return;
+    }
     // Repository-controlled registry URLs must not implicitly receive NODE_AUTH_TOKEN.
     // Only preserve environment references already present in the project config.
     const { envVarRefs } = analyzeProjectNpmrc(readNpmrc(path.join(projectDir, ".npmrc")));
     for (const name of envVarRefs) {
-      if (!isReservedAuthVariable(name) && targetEnv[name]) exportVariable?.(name, targetEnv[name]);
+      if (!isReservedAuthVariable(name) && targetEnv[name]) {
+        exportVariable?.(name, targetEnv[name]);
+      }
     }
     return;
   }

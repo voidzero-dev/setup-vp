@@ -46,14 +46,14 @@ spec:
       default: ""
     setup-ref:
       description: "setup-vp ref used to download the GitLab bootstrap and compiled runtime. Pin this to the same tag or commit as the remote template; the default is the latest release when this template was published."
-      default: "v1.22.0"
+      default: "v1.23.1"
       regex: '\A[A-Za-z0-9_-]+([./][A-Za-z0-9_-]+)*\z'
 ---
 .setup-vp-bootstrap:
   before_script:
     - |
       $ErrorActionPreference = 'Stop'
-      if (-not $env:SETUP_VP_SETUP_REF) { $env:SETUP_VP_SETUP_REF = 'v1.22.0' }
+      if (-not $env:SETUP_VP_SETUP_REF) { $env:SETUP_VP_SETUP_REF = 'v1.23.1' }
       if ($env:SETUP_VP_SETUP_REF -cnotmatch '\A[A-Za-z0-9_-]+([./][A-Za-z0-9_-]+)*\z') {
         throw 'setup-vp: invalid setup-ref; use a tag, branch or commit SHA with safe ref characters.'
       }
@@ -63,11 +63,24 @@ spec:
         Set-Content -LiteralPath $envFile -Value '' -Encoding UTF8
         $env:SETUP_VP_ENV_FILE = $envFile
         $env:SETUP_VP_ENV_FORMAT = 'powershell'
+        if ($env:SETUP_VP_SFW -eq 'true') {
+          # Register cleanup only once, even when the job calls setup again.
+          if (-not (Get-Variable -Name SetupVpSfwRoot -Scope Global -ErrorAction SilentlyContinue)) {
+            $sfwRoot = Join-Path ([IO.Path]::GetTempPath()) ("setup-vp-sfw-job-" + [guid]::NewGuid())
+            New-Item -ItemType Directory -Path $sfwRoot | Out-Null
+            New-Variable -Scope Global -Name SetupVpSfwRoot -Option Constant -Value $sfwRoot
+            Register-EngineEvent -SourceIdentifier PowerShell.Exiting -SupportEvent -Action {
+              [IO.Directory]::Delete($global:SetupVpSfwRoot, $true)
+            }
+          }
+          $env:SETUP_VP_SFW_TEMP_DIR = $global:SetupVpSfwRoot
+        }
         $url = "https://raw.githubusercontent.com/voidzero-dev/setup-vp/$env:SETUP_VP_SETUP_REF/gitlab/bootstrap.ps1"
         Invoke-WebRequest -Uri $url -OutFile $bootstrap -TimeoutSec 60
         & $bootstrap
         . $envFile
       } finally {
+        Remove-Item Env:SETUP_VP_SFW_TEMP_DIR -ErrorAction SilentlyContinue
         Remove-Item Env:SETUP_VP_ENV_FILE -ErrorAction SilentlyContinue
         Remove-Item -LiteralPath $bootstrap, $envFile -Force -ErrorAction SilentlyContinue
       }

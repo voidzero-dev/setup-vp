@@ -37,7 +37,7 @@ describe("Azure lifecycle", () => {
     expect(run).toHaveBeenCalledWith("vp", ["env", "use", "22.23.1"], { cwd: process.cwd() });
   });
   it("runs prepare in install → cache order", async () => {
-    const calls: string[] = [];
+    const calls: Array<string> = [];
     await runPrepare(
       {
         SETUP_VP_VERSION: "latest",
@@ -70,10 +70,11 @@ describe("Azure lifecycle", () => {
   });
 
   it("runs finalize in auth → sfw → install → version order", async () => {
-    const calls: string[] = [];
+    const calls: Array<string> = [];
     await runFinalize(
       {
         SETUP_VP_RUN_INSTALL: "true",
+        AGENT_TEMPDIRECTORY: "agent-temp",
         SYSTEM_DEFAULTWORKINGDIRECTORY: process.cwd(),
       },
       {
@@ -83,7 +84,8 @@ describe("Azure lifecycle", () => {
           calls.push("auth");
           return undefined;
         },
-        setupSfw: async () => {
+        setupSfw: async (_entries, options) => {
+          expect(options?.tempDirectory).toBe("agent-temp");
           calls.push("sfw");
           return { executable: "vp", sfw: false };
         },

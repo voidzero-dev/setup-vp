@@ -5,14 +5,16 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { configureAuth, isReservedAuthVariable } from "./auth.js";
 import type { RuntimeEnv } from "./types.js";
 
-const directories: string[] = [];
+const directories: Array<string> = [];
 function tempDir() {
   const dir = mkdtempSync(path.join(tmpdir(), "setup-vp-auth-"));
   directories.push(dir);
   return dir;
 }
 afterEach(() => {
-  for (const dir of directories.splice(0)) rmSync(dir, { recursive: true, force: true });
+  for (const dir of directories.splice(0)) {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 describe("portable project auth", () => {
@@ -35,7 +37,9 @@ describe("portable project auth", () => {
     const exporter = vi.fn();
 
     const npmrc = configureAuth("", "", env, exporter, project);
-    if (npmrc) directories.push(path.dirname(npmrc));
+    if (npmrc) {
+      directories.push(path.dirname(npmrc));
+    }
 
     expect(npmrc).toBeUndefined();
     expect(env).toEqual(originalEnv);
@@ -68,7 +72,9 @@ describe("portable project auth", () => {
     expect(result).not.toContain("secret");
     expect(readFileSync(path.join(project, ".npmrc"), "utf8")).toBe(content);
     // Windows does not expose POSIX owner/group permission bits.
-    if (process.platform !== "win32") expect(statSync(npmrc).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") {
+      expect(statSync(npmrc).mode & 0o777).toBe(0o600);
+    }
     expect(exporter).toHaveBeenCalledWith("NODE_AUTH_TOKEN", "secret");
     expect(exporter).not.toHaveBeenCalledWith("CUSTOM_TOKEN", expect.anything());
     expect(env.PNPM_CONFIG_USERCONFIG).toBe(npmrc);

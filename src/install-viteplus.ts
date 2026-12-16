@@ -8,8 +8,8 @@ import {
   getInstallScriptCommand,
   removeVitePlusDirsFile,
   resolveVitePlusBinDirs,
-  type VitePlusBinDirs,
 } from "./ci/vp-dirs.js";
+import type { VitePlusBinDirs } from "./ci/vp-dirs.js";
 import type { Inputs } from "./types.js";
 import { DISPLAY_NAME } from "./types.js";
 import { getConfiguredProjectDir, getVitePlusHome } from "./utils.js";
@@ -59,14 +59,16 @@ export async function installVitePlus(
   let failureReason = "";
   let attempt = 0;
 
-  const tryUrls = async (urls: string[]): Promise<boolean> => {
+  const tryUrls = async (urls: Array<string>): Promise<boolean> => {
     for (let round = 0; round < INSTALL_MAX_ROUNDS; round++) {
       for (const url of urls) {
         attempt++;
         try {
           nodeContext.reset();
           const exitCode = await runInstallCommand(url, env, projectDir);
-          if (exitCode === 0) return true;
+          if (exitCode === 0) {
+            return true;
+          }
           failureReason = `exit code ${exitCode}`;
         } catch (error) {
           failureReason = error instanceof Error ? error.message : String(error);
@@ -116,7 +118,9 @@ export async function installVitePlus(
       `Failed to install ${DISPLAY_NAME} after ${maxAttempts} attempts across ${totalUrls} URL(s): ${failureReason}`,
     );
   } finally {
-    if (dirsFile) removeVitePlusDirsFile(dirsFile);
+    if (dirsFile) {
+      removeVitePlusDirsFile(dirsFile);
+    }
     nodeContext.dispose();
   }
 }

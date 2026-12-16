@@ -2,12 +2,14 @@ import { restoreCache, saveCache } from "@actions/cache";
 import { addPath, setFailed } from "@actions/core";
 import { exec } from "@actions/exec";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   statSync,
   symlinkSync,
   writeFileSync,
@@ -26,26 +28,29 @@ import type { InstallCommand } from "./ci/types.js";
 import type { Inputs } from "./types.js";
 
 vi.mock("@actions/cache", () => ({ restoreCache: vi.fn(), saveCache: vi.fn() }));
-vi.mock("@actions/core", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@actions/core")>()),
+vi.mock(import("@actions/core"), async (importOriginal) => ({
+  ...(await importOriginal()),
   addPath: vi.fn(),
   setFailed: vi.fn(),
 }));
 // Keep getExecOutput real: the regression must reach actual process execution.
-vi.mock("@actions/exec", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@actions/exec")>()),
+vi.mock(import("@actions/exec"), async (importOriginal) => ({
+  ...(await importOriginal()),
   exec: vi.fn(),
 }));
 
-const directories: string[] = [];
+const fixtureScript = '#!/bin/sh\nprintf "%s\\n" "$0" "$@" > "$SETUP_VP_EXECUTION_MARKER"\n';
+vi.mock("./ci/sfw-release-digests.js", () => ({
+  getSfwAssetDigest: () => {
+    const binary = isWindows() ? readFileSync(process.execPath) : fixtureScript;
+    return createHash("sha256").update(binary).digest("hex");
+  },
+}));
 
-function createFixture(prefix: string): {
-  root: string;
-  workspace: string;
-  trustedBin: string;
-  filename: string;
-} {
-  const root = mkdtempSync(path.join(tmpdir(), prefix));
+const directories: Array<string> = [];
+
+function createFixture(prefix: string) {
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), prefix)));
   directories.push(root);
   const workspace = path.join(root, "workspace");
   const trustedBin = path.join(root, "trusted bin");
@@ -65,9 +70,7 @@ function writeExecutable(file: string): void {
   if (isWindows()) {
     copyFileSync(process.execPath, file);
   } else {
-    writeFileSync(file, '#!/bin/sh\nprintf "%s\\n" "$0" "$@" > "$SETUP_VP_EXECUTION_MARKER"\n', {
-      mode: 0o755,
-    });
+    writeFileSync(file, fixtureScript, { mode: 0o755 });
   }
 }
 
@@ -94,6 +97,8 @@ describe.each(["portable", "GitHub Actions"] as const)("%s sfw execution", (adap
       mkdirSync(installDir);
       vi.stubEnv("SETUP_VP_EXECUTION_MARKER", marker);
       vi.stubEnv("RUNNER_TEMP", root);
+      vi.stubEnv("TEMP", root);
+      vi.stubEnv("TMPDIR", root);
       vi.stubEnv("SETUP_VP_SFW_CACHE_DIR", undefined);
       vi.stubEnv("NoDefaultCurrentDirectoryInExePath", undefined);
 
@@ -109,7 +114,9 @@ process.exit(0);`,
       writeExecutable(path.join(workspace, filename));
       writeExecutable(path.join(installDir, filename));
       const existing = path.join(trustedBin, filename);
-      if (source === "existing") writeExecutable(existing);
+      if (source === "existing") {
+        writeExecutable(existing);
+      }
 
       const inputs: Inputs = {
         version: "latest",
@@ -129,8 +136,9 @@ process.exit(0);`,
           // A relative cache setting must still produce an absolute executable path.
           const options = { sfwEnabled: true, download, cacheDirectory: "../portable cache" };
           const env = { ...process.env };
-          if (source === "cache")
+          if (source === "cache") {
             await setupSfw(inputs.runInstall, { ...options, env: { ...env } });
+          }
           command = await setupSfw(inputs.runInstall, { ...options, env });
           expect(download).toHaveBeenCalledTimes(source === "existing" ? 0 : 1);
         } else {
@@ -151,17 +159,22 @@ process.exit(0);`,
 
         expect(command.sfw).toBe(true);
         expect(path.isAbsolute(command.executable)).toBe(true);
-        if (source === "existing") expect(command.executable).toBe(existing);
+        if (source === "existing") {
+          expect(command.executable).toBe(existing);
+        }
         // Exercise both an explicit PATH attack and Windows' implicit child-CWD search.
         for (const searchPath of [[workspace, trustedBin].join(path.delimiter), trustedBin]) {
           vi.stubEnv("PATH", searchPath);
-          if (adapter === "portable") await runInstall(inputs.runInstall, workspace, command);
-          else await runViteInstall(inputs, command);
+          if (adapter === "portable") {
+            await runInstall(inputs.runInstall, workspace, command);
+          } else {
+            await runViteInstall(inputs, command);
+          }
           expect(setFailed).not.toHaveBeenCalled();
           const [executed, wrapped, ...args] = readFileSync(marker, "utf8").trimEnd().split("\n");
-          expectSameFile(executed!, command.executable);
+          expectSameFile(executed, command.executable);
           // Node normalizes the first argument to a path before the Windows preload hook.
-          expect(path.basename(wrapped!)).toBe("vp");
+          expect(path.basename(wrapped)).toBe("vp");
           expect(args).toEqual(["install", "--frozen-lockfile", "", "two words"]);
         }
       } finally {

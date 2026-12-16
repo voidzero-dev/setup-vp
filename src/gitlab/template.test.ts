@@ -1,14 +1,30 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { describe, expect, it } from "vite-plus/test";
+import { dirname, join } from "node:path";
+import { describe, expect, it, onTestFinished } from "vite-plus/test";
 import { parseAllDocuments } from "yaml";
+import { z } from "zod/mini";
+import manifest from "../../package.json" with { type: "json" };
 
-const { version } = JSON.parse(
-  readFileSync(new URL("../../package.json", import.meta.url), "utf8"),
-) as { version: string };
-const releaseRef = `v${version}`;
+const releaseRef = `v${manifest.version}`;
+const inputSchema = z.looseObject({
+  default: z.union([z.string(), z.boolean()]),
+  type: z.optional(z.string()),
+  regex: z.optional(z.string()),
+  options: z.optional(z.array(z.string())),
+});
+const inputsSchema = z.record(z.string(), inputSchema);
+const variablesSchema = z.record(z.string(), z.object({ value: z.string(), expand: z.boolean() }));
+const envSchema = z.record(z.string(), z.string());
 
 function readTemplate(name: string) {
   const text = readFileSync(new URL("../../gitlab/" + name, import.meta.url), "utf8");
@@ -16,7 +32,7 @@ function readTemplate(name: string) {
     customTags: [{ tag: "!reference", collection: "seq", resolve: (value) => value }],
   });
   expect(docs.flatMap((doc) => doc.errors)).toEqual([]);
-  return { text, inputs: docs[0]!.toJSON().spec.inputs, jobs: docs[1]!.toJSON() };
+  return { text, inputs: inputsSchema.parse(docs[0].toJSON().spec.inputs), jobs: docs[1].toJSON() };
 }
 
 type Shell = "bash" | "sh" | "powershell";
@@ -41,11 +57,11 @@ function runInputAssignments(
     shell === "powershell" ? "setup-vp-windows.yml" : "setup-vp.yml",
   );
   const values = Object.fromEntries(
-    Object.entries(inputs).map(([name, input]) => [name, (input as { default: unknown }).default]),
+    Object.entries(inputs).map(([name, input]) => [name, input.default]),
   );
   Object.assign(values, overrides);
   const interpolate = (value: string) =>
-    value.replace(/\$\[\[ inputs\.([a-z-]+) \]\]/g, (_, name: string) => String(values[name]));
+    value.replaceAll(/\$\[\[ inputs\.([a-z-]+) \]\]/g, (_, name: string) => String(values[name]));
   const setup = jobs[".setup-vp"];
   const directory = mkdtempSync(join(tmpdir(), "setup-vp-gitlab-inputs-"));
   const marker = join(directory, "injected");
@@ -68,12 +84,15 @@ function runInputAssignments(
   );
   const env = { ...process.env };
   for (const name of Object.keys(env)) {
-    if (name.startsWith("SETUP_VP_")) delete env[name];
+    if (name.startsWith("SETUP_VP_")) {
+      delete env[name];
+    }
   }
   // Component inputs must still replace pre-existing runtime variables.
-  for (const name of runtimeInputs) env[envName(name)] = "ignored";
-  for (const [name, variable] of Object.entries(setup.variables ?? {})) {
-    const value = variable as { value: string; expand: boolean };
+  for (const name of runtimeInputs) {
+    env[envName(name)] = "ignored";
+  }
+  for (const [name, value] of Object.entries(variablesSchema.parse(setup.variables))) {
     expect(value.expand).toBe(false);
     env[name] = interpolate(value.value);
   }
@@ -98,10 +117,36 @@ function runInputAssignments(
     expect(result.error).toBeUndefined();
     expect(existsSync(marker)).toBe(false);
     expect(result.status, result.stderr).toBe(0);
-    return JSON.parse(result.stdout);
+    return envSchema.parse(JSON.parse(result.stdout));
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
+}
+
+function createJobFixture(template: string, prefix: string) {
+  const { jobs } = readTemplate(template);
+  const bootstrap = z.string().parse(jobs[".setup-vp-bootstrap"].before_script[0]);
+  const root = mkdtempSync(join(tmpdir(), prefix));
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+  return { root, bootstrap };
+}
+
+function expectRepeatedSetup(stdout: string, sfw: string, version: string): void {
+  const lines = stdout.trim().split(/\r?\n/);
+  // Some shells exit successfully on a readonly assignment before the final command.
+  if (sfw !== "true") {
+    expect(lines).toEqual(["setup", "setup", "finished"]);
+    return;
+  }
+  const invocation = ["setup", version, expect.any(String)];
+  expect(lines).toEqual([...invocation, ...invocation, "finished"]);
+
+  const firstPath = lines[2];
+  const secondPath = lines[5];
+  expect(firstPath).not.toBe(secondPath);
+  const jobDir = dirname(dirname(firstPath));
+  expect(dirname(dirname(secondPath))).toBe(jobDir);
+  expect(existsSync(jobDir)).toBe(false);
 }
 
 describe("GitLab native templates", () => {
@@ -157,8 +202,8 @@ describe("GitLab native templates", () => {
       expect(cached.cache.fallback_keys).toEqual([
         "setup-vp-v2-$[[ inputs.cache-namespace ]]-$CI_JOB_NAME_SLUG-$CI_DEFAULT_BRANCH",
       ]);
-      expect(cached.after_script.join("\n")).toContain("save-cache");
-      expect(cached.cache.paths.join("\n")).not.toContain("env");
+      expect(z.array(z.string()).parse(cached.after_script).join("\n")).toContain("save-cache");
+      expect(z.array(z.string()).parse(cached.cache.paths).join("\n")).not.toContain("env");
     },
   );
 
@@ -169,6 +214,114 @@ describe("GitLab native templates", () => {
     expect(bootstrap).toContain(". $envFile");
     expect(bootstrap).toContain("finally");
   });
+
+  it.skipIf(process.platform === "win32").each(["sh", "bash"])(
+    "supports repeated GitLab setup with and without sfw and cleans up on exit (%s)",
+    (shell) => {
+      const { root, bootstrap } = createJobFixture("setup-vp.yml", "setup-vp job-");
+      const script = String.raw`
+curl() {
+  cat > "$8" <<'BOOTSTRAP'
+set -eu
+echo setup
+if [ "$SETUP_VP_SFW" != true ]; then exit 0; fi
+bin="$(mktemp -d "$SETUP_VP_SFW_TEMP_DIR/setup-vp-sfw-XXXXXX")"
+printf '#!/bin/sh\necho sfw-ready\n' > "$bin/sfw"
+chmod 755 "$bin/sfw"
+printf 'export PATH="%s:$PATH"\n' "$bin" > "$SETUP_VP_ENV_FILE"
+BOOTSTRAP
+}
+original_path="$PATH"
+for call in 1 2; do
+  export PATH="$original_path"
+${bootstrap}
+  if [ "$SETUP_VP_SFW" = true ]; then
+    sfw
+    command -v sfw
+  fi
+done
+cd /
+echo finished
+exit "$JOB_STATUS"
+`;
+      for (const [sfw, status] of [
+        ["true", 0],
+        ["true", 23],
+        ["false", 0],
+      ] as const) {
+        const result = spawnSync(shell, ["-c", script], {
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            TMPDIR: root,
+            SETUP_VP_SFW: sfw,
+            SETUP_VP_CACHE: "true",
+            SETUP_VP_SFW_TEMP_DIR: undefined,
+            JOB_STATUS: String(status),
+          },
+        });
+        expect(result.status, result.stderr).toBe(status);
+        expectRepeatedSetup(result.stdout, sfw, "sfw-ready");
+        expect(readdirSync(root)).toEqual([]);
+      }
+    },
+  );
+
+  it.skipIf(process.platform !== "win32").each(["true", "false"])(
+    "supports repeated GitLab PowerShell setup with sfw=%s and cleans up on exit",
+    (sfw) => {
+      const { root, bootstrap } = createJobFixture("setup-vp-windows.yml", "setup-vp-windows-job-");
+      const cache = join(root, "cache");
+      const script = join(root, "job.ps1");
+      mkdirSync(cache);
+      writeFileSync(
+        script,
+        `function Invoke-WebRequest {
+  param($Uri, $OutFile, $TimeoutSec)
+  Set-Content -LiteralPath $OutFile -Value @'
+Write-Output 'setup'
+if ($env:SETUP_VP_SFW -ne 'true') { return }
+$bin = Join-Path $env:SETUP_VP_SFW_TEMP_DIR ("setup-vp-sfw-" + [guid]::NewGuid())
+New-Item -ItemType Directory -Path $bin | Out-Null
+Copy-Item -LiteralPath $env:SETUP_VP_TEST_NODE -Destination (Join-Path $bin 'sfw.exe')
+Set-Content -LiteralPath $env:SETUP_VP_ENV_FILE -Value ('$env:PATH = "' + $bin + ';$env:PATH"')
+'@
+}
+$originalPath = $env:PATH
+foreach ($call in 1, 2) {
+  $env:PATH = $originalPath
+${bootstrap}
+  if ($env:SETUP_VP_SFW -eq 'true') {
+    sfw.exe --version
+    Write-Output (Get-Command sfw.exe).Source
+  }
+}
+$env:SETUP_VP_SFW_TEMP_DIR = $env:SETUP_VP_SFW_CACHE_DIR
+Write-Output 'finished'
+`,
+      );
+      const result = spawnSync(
+        "powershell.exe",
+        ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script],
+        {
+          encoding: "utf8",
+          timeout: 10_000,
+          env: {
+            ...process.env,
+            TMP: root,
+            TEMP: root,
+            SETUP_VP_TEST_NODE: process.execPath,
+            SETUP_VP_SFW: sfw,
+            SETUP_VP_SFW_CACHE_DIR: cache,
+            SETUP_VP_SFW_TEMP_DIR: cache,
+          },
+        },
+      );
+      expect(result.status, result.stderr).toBe(0);
+      expectRepeatedSetup(result.stdout, sfw, process.version);
+      expect(existsSync(cache)).toBe(true);
+    },
+  );
 
   it("passes identical literal string inputs through job variables on both platforms", () => {
     const unix = readTemplate("setup-vp.yml");
@@ -215,7 +368,9 @@ describe("GitLab native templates", () => {
         ])("preserves empty and special-character input values: %j", (value) => {
           const values = Object.fromEntries(unrestrictedInputs.map((name) => [name, value]));
           const result = runInputAssignments(shell, values);
-          for (const name of unrestrictedInputs) expect(result[envName(name)]).toBe(value);
+          for (const name of unrestrictedInputs) {
+            expect(result[envName(name)]).toBe(value);
+          }
         });
 
         it("preserves structured inputs and handles validated boolean and cache inputs", () => {

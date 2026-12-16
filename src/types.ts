@@ -26,11 +26,12 @@ export interface Inputs {
   readonly nodeManager?: boolean;
   readonly packageManager?: PackageManagerConfig;
   readonly workingDirectory?: string;
-  readonly runInstall: RunInstall[];
+  readonly runInstall: Array<RunInstall>;
   readonly sfw: boolean;
   readonly cache: boolean;
   readonly cacheToolchain?: boolean;
   readonly cacheSave: boolean;
+  readonly cachePrune?: boolean;
   readonly cacheDependencyPath?: string;
   readonly registryUrl?: string;
   readonly scope?: string;
@@ -45,6 +46,8 @@ export enum State {
   CachePrimaryKey = "CACHE_PRIMARY_KEY",
   CacheMatchedKey = "CACHE_MATCHED_KEY",
   CachePaths = "CACHE_PATHS",
+  PnpmPruneLockFile = "PNPM_PRUNE_LOCK_FILE",
+  PnpmPruneLockHash = "PNPM_PRUNE_LOCK_HASH",
   InstalledVersion = "INSTALLED_VERSION",
   ToolchainCachePlan = "TOOLCHAIN_CACHE_PLAN",
   ToolchainCacheHit = "TOOLCHAIN_CACHE_HIT",

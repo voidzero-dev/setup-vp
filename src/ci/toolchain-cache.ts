@@ -1,4 +1,6 @@
-import { execFileSync, type ExecFileSyncOptionsWithStringEncoding } from "node:child_process";
+import { z } from "zod/mini";
+import { execFileSync } from "node:child_process";
+import type { ExecFileSyncOptionsWithStringEncoding } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lstatSync, realpathSync, rmSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -21,20 +23,23 @@ const LOCAL_OVERRIDES = [
   "VITE_PLUS_HOME",
 ];
 
-export interface ToolchainCachePlan {
-  key: string;
-  version: string;
-  nodeVersion: string;
-  data: string;
-  payload: string;
-  runtime: string;
-  paths: string[];
-}
+export const ToolchainCachePlanSchema = z.object({
+  key: z.string(),
+  version: z.string(),
+  nodeVersion: z.string(),
+  data: z.string(),
+  payload: z.string(),
+  runtime: z.string(),
+  paths: z.array(z.string()),
+});
+export type ToolchainCachePlan = z.infer<typeof ToolchainCachePlanSchema>;
 
 // These are discovery hints only. A restored binary must confirm the data root
 // through VP_DUMP_DIRS before the installer can use the restored files.
 function dataDirectory(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string | undefined {
-  if (env.VP_HOME) return isAbsolute(env.VP_HOME) ? env.VP_HOME : undefined;
+  if (env.VP_HOME) {
+    return isAbsolute(env.VP_HOME) ? env.VP_HOME : undefined;
+  }
   const overrides = [env.VP_BIN_DIR, env.VP_DATA_DIR, env.VP_CACHE_DIR];
   if (overrides.some(Boolean)) {
     return overrides.every((value) => value && isAbsolute(value)) ? env.VP_DATA_DIR : undefined;
@@ -45,9 +50,12 @@ function dataDirectory(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): strin
 function defaultDataDirectory(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string {
   const home = (isWindows(platform) ? env.USERPROFILE : env.HOME) || homedir();
   const legacy = join(home, ".vite-plus");
-  if (lstatSync(join(legacy, "current"), { throwIfNoEntry: false })) return legacy;
-  if (isWindows(platform))
+  if (lstatSync(join(legacy, "current"), { throwIfNoEntry: false })) {
+    return legacy;
+  }
+  if (isWindows(platform)) {
     return join(env.LOCALAPPDATA || join(home, "AppData", "Local"), "vite-plus", "data");
+  }
   const dataHome =
     env.XDG_DATA_HOME && isAbsolute(env.XDG_DATA_HOME)
       ? env.XDG_DATA_HOME
@@ -56,7 +64,9 @@ function defaultDataDirectory(env: NodeJS.ProcessEnv, platform: NodeJS.Platform)
 }
 
 function defaultLibc(platform: NodeJS.Platform): string {
-  if (platform !== "linux") return "native";
+  if (platform !== "linux") {
+    return "native";
+  }
   return isMuslLinux() ? "musl" : "glibc";
 }
 
@@ -68,13 +78,19 @@ export function createToolchainCachePlan(
   libc = defaultLibc(platform),
 ): ToolchainCachePlan | undefined {
   const { version } = options;
-  if (!cacheableVersion(version, env) || options.nodeManager === false) return;
+  if (!cacheableVersion(version, env) || options.nodeManager === false) {
+    return;
+  }
   const nodeVersion = exactNodeVersion(
     options.nodeVersion || resolveProjectNodeVersion(options.projectDir),
   );
-  if (!nodeVersion) return;
+  if (!nodeVersion) {
+    return;
+  }
   const data = dataDirectory(env, platform);
-  if (!data || !isAbsolute(data)) return;
+  if (!data || !isAbsolute(data)) {
+    return;
+  }
   const identity = JSON.stringify([
     data,
     env.NPM_CONFIG_REGISTRY || env.npm_config_registry || "https://registry.npmjs.org",
@@ -96,15 +112,23 @@ export function createToolchainCachePlan(
 
 function cacheableVersion(version: string, env: NodeJS.ProcessEnv): boolean {
   const preview = pkgPrNewCommitSha(version);
-  if (normalize(version) !== version || !supportsVitePlusDirs(version)) return false;
-  if (preview && !PREVIEW.test(version)) return false;
-  if (env.VP_PR_VERSION && env.VP_PR_VERSION !== preview) return false;
+  if (normalize(version) !== version || !supportsVitePlusDirs(version)) {
+    return false;
+  }
+  if (preview && !PREVIEW.test(version)) {
+    return false;
+  }
+  if (env.VP_PR_VERSION && env.VP_PR_VERSION !== preview) {
+    return false;
+  }
   return !LOCAL_OVERRIDES.some((name) => env[name]);
 }
 
 function exactNodeVersion(selector?: string): string | undefined {
   // Do not freeze mutable selectors (including the default LTS) in an immutable cache.
-  if (!selector || !EXACT_NODE.test(selector)) return;
+  if (!selector || !EXACT_NODE.test(selector)) {
+    return;
+  }
   const version = selector.startsWith("v") ? selector.slice(1) : selector;
   return normalize(version) || undefined;
 }
@@ -131,31 +155,42 @@ export function validateToolchain(
     maxBuffer: 1024 * 1024,
     stdio: ["ignore", "pipe", "ignore"],
   };
-  if (!lstatSync(plan.payload).isDirectory() || !lstatSync(plan.runtime).isDirectory())
+  if (!lstatSync(plan.payload).isDirectory() || !lstatSync(plan.runtime).isDirectory()) {
     return false;
+  }
   // Without this marker, even a version probe can start a first-run installation.
   if (
     !statSync(join(plan.payload, "bin", ".vp-setup-complete"), { throwIfNoEntry: false })?.isFile()
-  )
+  ) {
     return false;
+  }
   const payload = realpathSync(plan.payload);
-  if (!hasVitePlusDependencies(payload, plan.version)) return false;
+  if (!hasVitePlusDependencies(payload, plan.version)) {
+    return false;
+  }
   if (
     execFileSync(binary, ["--help"], {
       ...options,
       env: { ...env, VP_SELF_SETUP_SUPPORT_CHECK: "1" },
     }).trim() !== "vite-plus-self-setup-v1"
-  )
+  ) {
     return false;
+  }
   const dirs = parseVitePlusDirs(
     execFileSync(binary, [], { ...options, env: { ...env, VP_DUMP_DIRS: "1" } }),
   );
-  if (!dirs || realpathSync(dirs.data) !== realpathSync(plan.data)) return false;
-  if (parseInstalledVpVersion(execFileSync(binary, ["--version"], options)) !== plan.version)
+  if (!dirs || realpathSync(dirs.data) !== realpathSync(plan.data)) {
     return false;
-  if (isWindows(platform) && !statSync(join(plan.payload, "bin", "vp-shim.exe")).isFile())
+  }
+  if (parseInstalledVpVersion(execFileSync(binary, ["--version"], options)) !== plan.version) {
     return false;
-  if (execFileSync(node, ["--version"], options).trim() !== `v${plan.nodeVersion}`) return false;
+  }
+  if (isWindows(platform) && !statSync(join(plan.payload, "bin", "vp-shim.exe")).isFile()) {
+    return false;
+  }
+  if (execFileSync(node, ["--version"], options).trim() !== `v${plan.nodeVersion}`) {
+    return false;
+  }
   return hasVitePlusNativeBinding(
     payload,
     options,
@@ -165,5 +200,7 @@ export function validateToolchain(
 
 export function discardRestoredToolchain(plan: ToolchainCachePlan): void {
   // Call only after canRestoreToolchain: these exact version directories were absent.
-  for (const path of plan.paths) rmSync(path, { recursive: true, force: true });
+  for (const path of plan.paths) {
+    rmSync(path, { recursive: true, force: true });
+  }
 }

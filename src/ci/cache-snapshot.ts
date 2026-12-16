@@ -71,7 +71,7 @@ export function restoreCacheSnapshot(
   cacheRoot: string,
   warn: (message: string) => void = console.warn,
   restore = true,
-): { hit: boolean; save: () => void } {
+) {
   if (!metadata.ready || !metadata.cachePath || !metadata.lockFile || !metadata.lockType) {
     return { hit: false, save: () => {} };
   }
@@ -111,7 +111,9 @@ export function restoreCacheSnapshot(
     hit,
     save: () => {
       try {
-        if (!existsSync(store)) return;
+        if (!existsSync(store)) {
+          return;
+        }
         const savedHash = hashLockFile();
         mkdirSync(directory, { recursive: true });
         copyCacheDirectory(store, packages, true);

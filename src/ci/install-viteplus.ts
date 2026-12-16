@@ -1,3 +1,4 @@
+import { isFileNotFound } from "./fs.js";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -39,13 +40,12 @@ function runInstallCommand(
   let result = spawnSync(command, args, spawnOptions);
   // GitLab PowerShell Desktop runners need not have PowerShell Core installed.
   // Only fall back when the executable is missing, not when an installer fails.
-  if (
-    isWindows(platform) &&
-    (result.error as NodeJS.ErrnoException | undefined)?.code === "ENOENT"
-  ) {
+  if (isWindows(platform) && isFileNotFound(result.error)) {
     result = spawnSync("powershell.exe", args, spawnOptions);
   }
-  if (result.error) throw result.error;
+  if (result.error) {
+    throw result.error;
+  }
   return result.status ?? 1;
 }
 
@@ -87,14 +87,16 @@ export async function installVitePlus(
   let failureReason = "";
   let attempt = 0;
 
-  async function tryUrls(urls: string[]): Promise<boolean> {
+  async function tryUrls(urls: Array<string>): Promise<boolean> {
     for (let round = 0; round < INSTALL_MAX_ROUNDS; round += 1) {
       for (const url of urls) {
         attempt += 1;
         try {
           nodeContext.reset();
           const exitCode = runInstall(url, env, platform, options.projectDir);
-          if (exitCode === 0) return true;
+          if (exitCode === 0) {
+            return true;
+          }
           failureReason = `exit code ${exitCode}`;
         } catch (error) {
           failureReason = error instanceof Error ? error.message : String(error);
@@ -125,7 +127,7 @@ export async function installVitePlus(
     if (fallbackBin) {
       targetEnv.PATH = appendFallbackBinToPath(targetEnv.PATH, fallbackBin, platform);
     }
-    options.exportPath?.(targetEnv.PATH!);
+    options.exportPath?.(targetEnv.PATH);
   }
 
   try {
@@ -148,7 +150,9 @@ export async function installVitePlus(
       `Failed to install Vite+ after ${maxAttempts} attempts across ${totalUrls} URL(s): ${failureReason}`,
     );
   } finally {
-    if (dirsFile) removeVitePlusDirsFile(dirsFile);
+    if (dirsFile) {
+      removeVitePlusDirsFile(dirsFile);
+    }
     nodeContext.dispose();
   }
 }

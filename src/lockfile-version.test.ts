@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vite-plus/test";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join, normalize } from "node:path";
-import { debug } from "@actions/core";
+import { debug, info } from "@actions/core";
 import {
   parseVitePlusVersionFromLockfile,
   tryResolveVitePlusVersionFromLockfile,
@@ -17,16 +17,20 @@ vi.mock("@actions/core", () => ({
 
 // Preserve the real node:fs and override only what these tests drive, matching
 // utils.test.ts.
-vi.mock("node:fs", async () => ({
-  ...(await vi.importActual<typeof import("node:fs")>("node:fs")),
+vi.mock(import("node:fs"), async (importOriginal) => ({
+  ...(await importOriginal()),
   readFileSync: vi.fn(),
   readdirSync: vi.fn(),
   existsSync: vi.fn(),
 }));
 
+const readDirectory = vi.mocked<(dir: string) => Array<string>>(readdirSync);
+
 function lock(filename: string, type: LockFileType, content: string): LockFileInfo {
   vi.mocked(readFileSync).mockImplementation((path) => {
-    if (path === join("/repo", filename)) return content;
+    if (path === join("/repo", filename)) {
+      return content;
+    }
     throw new Error(`ENOENT: ${String(path)}`);
   });
   return { filename, type, path: join("/repo", filename) };
@@ -221,6 +225,55 @@ describe("parseVitePlusVersionFromLockfile", () => {
       ).toBe("0.1.24");
     });
 
+    it("reads the project document of a pnpm 12 lockfile with a packageManagerDependencies document", () => {
+      // pnpm 12 writes its own packageManagerDependencies as a first YAML
+      // document and the project lockfile as a second one.
+      const content = [
+        "---",
+        "lockfileVersion: '9.0'",
+        "",
+        "importers:",
+        "",
+        "  .:",
+        "    configDependencies: {}",
+        "    packageManagerDependencies:",
+        "      pnpm:",
+        "        specifier: 12.7.0",
+        "        version: 12.7.0",
+        "",
+        "packages:",
+        "",
+        "  pnpm@12.7.0:",
+        "    resolution: {integrity: sha512-fake}",
+        "",
+        "---",
+        "lockfileVersion: '9.0'",
+        "",
+        "catalogs:",
+        "  default:",
+        "    vite-plus:",
+        "      specifier: ^1.9.0",
+        "      version: 1.9.0",
+        "",
+        "importers:",
+        "",
+        "  .:",
+        "    devDependencies:",
+        "      vite-plus:",
+        "        specifier: 'catalog:'",
+        "        version: 1.9.0(@vitest/ui@5.1.2)",
+        "",
+        "packages:",
+        "",
+        "  vite-plus@1.9.0:",
+        "    resolution: {integrity: sha512-fake}",
+        "",
+      ].join("\n");
+      expect(
+        parseVitePlusVersionFromLockfile(lock("pnpm-lock.yaml", LockFileType.Pnpm, content)),
+      ).toBe("1.9.0");
+    });
+
     it("ignores a scoped look-alike in the packages scan fallback", () => {
       const content = [
         "packages:",
@@ -348,24 +401,52 @@ describe("tryResolveVitePlusVersionFromLockfile", () => {
   });
 
   it("auto-detects the lockfile in the project dir and resolves the version", () => {
-    vi.mocked(readdirSync).mockReturnValue(["package.json", "pnpm-lock.yaml"] as never);
+    readDirectory.mockReturnValue(["package.json", "pnpm-lock.yaml"]);
     vi.mocked(readFileSync).mockReturnValue(
-      ["packages:", "  vite-plus@0.2.0:", "    resolution: {integrity: x}", ""].join("\n") as never,
+      ["packages:", "  vite-plus@0.2.0:", "    resolution: {integrity: x}", ""].join("\n"),
     );
 
     expect(tryResolveVitePlusVersionFromLockfile("/repo")).toBe("0.2.0");
   });
 
+  it("resolves the version from a pnpm 12 multi-document lockfile", () => {
+    readDirectory.mockReturnValue(["package.json", "pnpm-lock.yaml"]);
+    vi.mocked(readFileSync).mockReturnValue(
+      [
+        "---",
+        "lockfileVersion: '9.0'",
+        "importers:",
+        "  .:",
+        "    packageManagerDependencies:",
+        "      pnpm:",
+        "        specifier: 12.7.0",
+        "        version: 12.7.0",
+        "---",
+        "lockfileVersion: '9.0'",
+        "importers:",
+        "  .:",
+        "    devDependencies:",
+        "      vite-plus:",
+        "        specifier: ^1.9.0",
+        "        version: 1.9.0",
+        "",
+      ].join("\n"),
+    );
+
+    expect(tryResolveVitePlusVersionFromLockfile("/repo")).toBe("1.9.0");
+    expect(info).toHaveBeenCalledWith("Resolved Vite+ version '1.9.0' from pnpm-lock.yaml");
+  });
+
   it("returns undefined when no lockfile is present", () => {
-    vi.mocked(readdirSync).mockReturnValue(["package.json"] as never);
+    readDirectory.mockReturnValue(["package.json"]);
 
     expect(tryResolveVitePlusVersionFromLockfile("/repo")).toBeUndefined();
   });
 
   it("searches upward to the workspace root for a monorepo package's lockfile", () => {
     // Lockfile lives at the repo root; the working-directory is a subpackage.
-    vi.mocked(readdirSync).mockImplementation(
-      (dir) => (normalize(String(dir)) === normalize("/repo") ? ["pnpm-lock.yaml"] : []) as never,
+    readDirectory.mockImplementation((dir) =>
+      normalize(String(dir)) === normalize("/repo") ? ["pnpm-lock.yaml"] : [],
     );
     vi.mocked(readFileSync).mockImplementation((p) => {
       if (p === join("/repo", "pnpm-lock.yaml")) {
@@ -377,7 +458,7 @@ describe("tryResolveVitePlusVersionFromLockfile", () => {
           "        specifier: ^0.2.0",
           "        version: 0.2.0",
           "",
-        ].join("\n") as never;
+        ].join("\n");
       }
       throw new Error(`ENOENT: ${String(p)}`);
     });
@@ -386,20 +467,20 @@ describe("tryResolveVitePlusVersionFromLockfile", () => {
   });
 
   it("logs at debug and returns undefined for a binary bun.lockb", () => {
-    vi.mocked(readdirSync).mockReturnValue(["bun.lockb"] as never);
+    readDirectory.mockReturnValue(["bun.lockb"]);
 
     expect(tryResolveVitePlusVersionFromLockfile("/repo")).toBeUndefined();
     expect(debug).toHaveBeenCalledWith(expect.stringMatching(/bun\.lockb.*binary/s));
   });
 
   it("prefers a readable text bun.lock beside a binary bun.lockb", () => {
-    vi.mocked(readdirSync).mockReturnValue(["bun.lockb", "bun.lock"] as never);
+    readDirectory.mockReturnValue(["bun.lockb", "bun.lock"]);
     vi.mocked(existsSync).mockImplementation((p) => p === join("/repo", "bun.lock"));
     vi.mocked(readFileSync).mockImplementation((p) => {
       if (p === join("/repo", "bun.lock")) {
         return JSON.stringify({
           packages: { "vite-plus": ["vite-plus@0.2.0", "", {}, "sha512-x"] },
-        }) as never;
+        });
       }
       throw new Error(`ENOENT: ${String(p)}`);
     });

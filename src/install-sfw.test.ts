@@ -19,8 +19,8 @@ vi.mock("@actions/exec", () => ({
   exec: vi.fn(),
 }));
 vi.mock("./ci/process.js", () => ({ commandPath: vi.fn() }));
-vi.mock("node:fs", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("node:fs")>()),
+vi.mock(import("node:fs"), async (importOriginal) => ({
+  ...(await importOriginal()),
   chmodSync: vi.fn(),
   existsSync: vi.fn(),
   mkdirSync: vi.fn(),
@@ -81,9 +81,7 @@ describe("getSfwAssetName", () => {
   });
 
   it("throws on unsupported platform", () => {
-    expect(() => getSfwAssetName("freebsd" as NodeJS.Platform, "x64", false)).toThrow(
-      /freebsd\/x64/,
-    );
+    expect(() => getSfwAssetName("freebsd", "x64", false)).toThrow(/freebsd\/x64/);
   });
 
   it("throws on unsupported arch", () => {
@@ -117,7 +115,7 @@ describe("isSfwSupported", () => {
     expect(isSfwSupported("linux", "ppc64", false)).toBe(false);
     expect(isSfwSupported("linux", "ia32", true)).toBe(false);
     expect(isSfwSupported("darwin", "ia32", false)).toBe(false);
-    expect(isSfwSupported("freebsd" as NodeJS.Platform, "x64", false)).toBe(false);
+    expect(isSfwSupported("freebsd", "x64", false)).toBe(false);
   });
 });
 
@@ -263,7 +261,9 @@ describe("installSfw", () => {
     // the downloaded binary path → true (so we proceed to chmod + addPath).
     vi.mocked(existsSync).mockImplementation((path) => {
       const p = String(path);
-      if (p.endsWith("/etc/alpine-release")) return false;
+      if (p.endsWith("/etc/alpine-release")) {
+        return false;
+      }
       return true; // the sfw binary path under $RUNNER_TEMP
     });
   });
@@ -292,7 +292,9 @@ describe("installSfw", () => {
     "downloads and caches the shared SFW version on %s/%s (musl=%s)",
     async (platform, arch, isMusl, asset, shell, commandFlag) => {
       stubPlatform(platform, arch);
-      if (isMusl) vi.spyOn(process.report, "getReport").mockReturnValue({ header: {} });
+      if (isMusl) {
+        vi.spyOn(process.report, "getReport").mockReturnValue({ header: {} });
+      }
       vi.mocked(restoreCache).mockResolvedValueOnce(undefined);
       vi.mocked(exec).mockResolvedValueOnce(0);
       vi.mocked(saveCache).mockResolvedValueOnce(123);

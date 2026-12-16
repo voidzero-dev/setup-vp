@@ -5,7 +5,12 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { installVitePlus } from "./install-viteplus.js";
 
-const { spawnSync } = vi.hoisted(() => ({ spawnSync: vi.fn() }));
+const { spawnSync } = vi.hoisted(() => ({
+  spawnSync:
+    vi.fn<
+      (command: string, args: Array<string>, options: SpawnSyncOptions) => SpawnSyncReturns<Buffer>
+    >(),
+}));
 vi.mock("node:child_process", () => ({ spawnSync }));
 
 function result(status: number | null, error?: NodeJS.ErrnoException): SpawnSyncReturns<Buffer> {
@@ -33,40 +38,46 @@ beforeEach(() => {
 
 describe("portable installer shell selection", () => {
   it("passes Node selection and project cwd through the PowerShell fallback", async () => {
-    spawnSync.mockImplementation(
-      (command: string, _args: string[], spawnOptions: SpawnSyncOptions) => {
-        expect(spawnOptions.cwd).toBe("C:\\project");
-        expect(spawnOptions.env?.VP_SETUP_NODE_VERSION).toBe("22");
-        if (command === "pwsh") return result(null, missingCommand);
-        writeFileSync(spawnOptions.env!.VP_SETUP_NODE_VERSION_FILE!, "22.23.1");
-        return result(0);
-      },
-    );
+    spawnSync.mockImplementation((command, _args, spawnOptions) => {
+      expect(spawnOptions.cwd).toBe(String.raw`C:\project`);
+      expect(spawnOptions.env?.VP_SETUP_NODE_VERSION).toBe("22");
+      if (command === "pwsh") {
+        return result(null, missingCommand);
+      }
+      writeFileSync(spawnOptions.env!.VP_SETUP_NODE_VERSION_FILE!, "22.23.1");
+      return result(0);
+    });
     expect(
-      await installVitePlus("0.2.9", { ...options, projectDir: "C:\\project", nodeVersion: "22" }),
+      await installVitePlus("0.2.9", {
+        ...options,
+        projectDir: String.raw`C:\project`,
+        nodeVersion: "22",
+      }),
     ).toBe("22.23.1");
   });
   it.each(["0.2.9", "0.3.1"])(
     "uses Windows PowerShell when pwsh is missing for Vite+ %s",
     async (version) => {
-      spawnSync.mockImplementation(
-        (command: string, _args: string[], spawnOptions: SpawnSyncOptions) => {
-          if (command === "pwsh") return result(null, missingCommand);
-          if (command !== "powershell.exe") throw new Error(`Unexpected shell: ${command}`);
-          const dirsFile = spawnOptions.env?.SETUP_VP_DIRS_FILE;
-          if (dirsFile) {
-            writeFileSync(
-              dirsFile,
-              "data\t/data\nbin\t/bin\ncache\t/cache\nconfig\t/config\nstate\t/state\n",
-            );
-          }
-          return result(0);
-        },
-      );
+      spawnSync.mockImplementation((command, _args, spawnOptions) => {
+        if (command === "pwsh") {
+          return result(null, missingCommand);
+        }
+        if (command !== "powershell.exe") {
+          throw new Error(`Unexpected shell: ${command}`);
+        }
+        const dirsFile = spawnOptions.env?.SETUP_VP_DIRS_FILE;
+        if (dirsFile) {
+          writeFileSync(
+            dirsFile,
+            "data\t/data\nbin\t/bin\ncache\t/cache\nconfig\t/config\nstate\t/state\n",
+          );
+        }
+        return result(0);
+      });
       await installVitePlus(version, { ...options, env: { PATH: "" } });
 
       expect(spawnSync.mock.calls.map(([command]) => command)).toEqual(["pwsh", "powershell.exe"]);
-      expect(spawnSync.mock.calls[1]!.slice(1)).toEqual(spawnSync.mock.calls[0]!.slice(1));
+      expect(spawnSync.mock.calls[1].slice(1)).toEqual(spawnSync.mock.calls[0].slice(1));
     },
   );
 
@@ -74,7 +85,7 @@ describe("portable installer shell selection", () => {
     spawnSync.mockReturnValue(result(0));
     await installVitePlus("0.2.9", { ...options, env: { PATH: "" } });
     expect(spawnSync).toHaveBeenCalledTimes(1);
-    expect(spawnSync.mock.calls[0]![0]).toBe("pwsh");
+    expect(spawnSync.mock.calls[0][0]).toBe("pwsh");
   });
 
   it.each([
@@ -127,7 +138,7 @@ describe("portable installer PATH", () => {
           exportPath,
           runInstall: (_url, installEnv) => {
             writeFileSync(
-              installEnv.SETUP_VP_DIRS_FILE!,
+              installEnv.SETUP_VP_DIRS_FILE,
               `data\t${data}\nbin\t${bin}\ncache\t/cache\nconfig\t/config\nstate\t/state\n`,
             );
             return 0;

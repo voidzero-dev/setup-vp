@@ -1,5 +1,7 @@
+import { z } from "zod/mini";
 import { debug } from "@actions/core";
-import { execFileSync, type ExecFileSyncOptionsWithStringEncoding } from "node:child_process";
+import { execFileSync } from "node:child_process";
+import type { ExecFileSyncOptionsWithStringEncoding } from "node:child_process";
 import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
@@ -25,11 +27,12 @@ const MANAGER_OVERRIDES = [
   "VP_BUN_MANAGER",
 ];
 
-interface ManagementConfig {
-  shimMode?: string;
-  nodeShimMode?: string;
-  packageManagerShimModes?: Record<string, string>;
-}
+const ManagedShimMode = z.optional(z.literal("managed"));
+const ManagementConfig = z.object({
+  shimMode: ManagedShimMode,
+  nodeShimMode: ManagedShimMode,
+  packageManagerShimModes: z.nullish(z.record(z.string(), ManagedShimMode)),
+});
 
 // Only recognize the active, complete installation. Installation, repair, and
 // version switching remain the official installer's responsibility.
@@ -56,14 +59,20 @@ export function findReusableVitePlus(
 
   for (const dataDir of candidateDataDirs(env, platform)) {
     const binary = join(dataDir, "current", "bin", binaryName);
-    if (!existsSync(binary)) continue;
+    if (!existsSync(binary)) {
+      continue;
+    }
 
     try {
       // Native reinstalls can select a version+force.* directory. Validate the
       // active payload's metadata instead of assuming its directory name.
       const versionDir = realpathSync(join(dataDir, "current"));
-      if (dirname(versionDir) !== realpathSync(dataDir)) continue;
-      if (!hasVitePlusDependencies(versionDir, version)) continue;
+      if (dirname(versionDir) !== realpathSync(dataDir)) {
+        continue;
+      }
+      if (!hasVitePlusDependencies(versionDir, version)) {
+        continue;
+      }
 
       // Query the payload, not a PATH command or a Windows trampoline that
       // could select a different installation through its sidecar file.
@@ -78,14 +87,28 @@ export function findReusableVitePlus(
       const output = execFileSync(binary, [], { ...options, env: { ...env, VP_DUMP_DIRS: "1" } });
       const dirs = parseVitePlusDirs(output);
       const layout = LAYOUT_RE.exec(output)?.[1];
-      if (!dirs || !Object.values(dirs).every(isAbsolute)) continue;
-      if (!layout) continue;
-      if (realpathSync(dirs.data) !== realpathSync(dataDir)) continue;
+      if (!dirs || !Object.values(dirs).every(isAbsolute)) {
+        continue;
+      }
+      if (!layout) {
+        continue;
+      }
+      if (realpathSync(dirs.data) !== realpathSync(dataDir)) {
+        continue;
+      }
       const versionOutput = execFileSync(binary, ["--version"], options);
-      if (parseInstalledVpVersion(versionOutput) !== version) continue;
-      if (!hasManagedEnvironment(dirs.config, platform)) continue;
-      if (!hasValidShims(dirs, binary, platform, layout, versionOutput)) continue;
-      if (!hasVitePlusNativeBinding(versionDir, options)) continue;
+      if (parseInstalledVpVersion(versionOutput) !== version) {
+        continue;
+      }
+      if (!hasManagedEnvironment(dirs.config, platform)) {
+        continue;
+      }
+      if (!hasValidShims(dirs, binary, platform, layout, versionOutput)) {
+        continue;
+      }
+      if (!hasVitePlusNativeBinding(versionDir, options)) {
+        continue;
+      }
 
       return getVitePlusBinDirs(dirs);
     } catch (error) {
@@ -98,15 +121,19 @@ export function findReusableVitePlus(
 }
 
 function hasValidDirOverrides(env: NodeJS.ProcessEnv): boolean {
-  if (env.VP_HOME && !isAbsolute(env.VP_HOME)) return false;
+  if (env.VP_HOME && !isAbsolute(env.VP_HOME)) {
+    return false;
+  }
   const overrides = [env.VP_BIN_DIR, env.VP_DATA_DIR, env.VP_CACHE_DIR].filter(
     (dir): dir is string => !!dir,
   );
   return overrides.length === 0 || (overrides.length === 3 && overrides.every(isAbsolute));
 }
 
-function candidateDataDirs(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string[] {
-  if (env.VP_HOME) return [env.VP_HOME];
+function candidateDataDirs(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): Array<string> {
+  if (env.VP_HOME) {
+    return [env.VP_HOME];
+  }
   const home = (isWindows(platform) ? env.USERPROFILE : env.HOME) || homedir();
   // These are discovery hints only. VP_DUMP_DIRS above decides whether the
   // candidate is the installation selected by the current environment.
@@ -124,17 +151,14 @@ function candidateDataDirs(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): s
 
 function hasManagedEnvironment(configDir: string, platform: NodeJS.Platform): boolean {
   const configFile = join(configDir, "config.json");
-  const config = existsSync(configFile)
-    ? (JSON.parse(readFileSync(configFile, "utf8")) as ManagementConfig)
-    : {};
   // runMain applies requested opt-outs after installation. Reuse must preserve
   // the installer's enabled defaults, including the scoped modes from 0.3.1.
-  const modes = [
-    config.shimMode,
-    config.nodeShimMode,
-    ...Object.values(config.packageManagerShimModes ?? {}),
-  ];
-  if (modes.some((mode) => mode !== undefined && mode !== "managed")) return false;
+  if (
+    existsSync(configFile) &&
+    !ManagementConfig.safeParse(JSON.parse(readFileSync(configFile, "utf8"))).success
+  ) {
+    return false;
+  }
   const envFile = join(configDir, isWindows(platform) ? "env.ps1" : "env");
   return statSync(envFile).isFile();
 }
@@ -154,7 +178,9 @@ function hasValidShims(
   ];
   if (isWindows(platform)) {
     const trampoline = readFileSync(join(dirname(binary), "vp-shim.exe"));
-    if (!statSync(join(dirs.bin, "vp-use.cmd")).isFile()) return false;
+    if (!statSync(join(dirs.bin, "vp-use.cmd")).isFile()) {
+      return false;
+    }
     return tools.every((tool) => {
       const shim = readFileSync(join(dirs.bin, `${tool}.exe`));
       const [header, ...lines] = readFileSync(join(dirs.bin, `${tool}.shim`), "utf8")

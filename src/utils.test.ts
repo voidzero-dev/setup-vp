@@ -1,9 +1,9 @@
+import type fsModule from "node:fs";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vite-plus/test";
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { getExecOutput } from "@actions/exec";
 import {
-  detectLockFile,
   getConfiguredProjectDir,
   getCacheDirectories,
   getInstallCwd,
@@ -24,253 +24,13 @@ vi.mock("@actions/exec", () => ({
 }));
 
 // Mock fs module
-vi.mock("node:fs", async () => {
-  const actual = await vi.importActual<typeof import("node:fs")>("node:fs");
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof fsModule>();
   return {
     ...actual,
     existsSync: vi.fn(),
-    readdirSync: vi.fn(),
     statSync: vi.fn(),
   };
-});
-
-describe("detectLockFile", () => {
-  const mockWorkspace = "/test/workspace";
-
-  beforeEach(() => {
-    vi.stubEnv("GITHUB_WORKSPACE", mockWorkspace);
-  });
-
-  afterEach(() => {
-    vi.unstubAllEnvs();
-    vi.resetAllMocks();
-  });
-
-  describe("with explicit path", () => {
-    it("should return lock file info for pnpm-lock.yaml", () => {
-      vi.mocked(existsSync).mockReturnValue(true);
-
-      const result = detectLockFile("pnpm-lock.yaml");
-
-      expect(result).toEqual({
-        type: LockFileType.Pnpm,
-        path: join(mockWorkspace, "pnpm-lock.yaml"),
-        filename: "pnpm-lock.yaml",
-      });
-    });
-
-    it("should return lock file info for package-lock.json", () => {
-      vi.mocked(existsSync).mockReturnValue(true);
-
-      const result = detectLockFile("package-lock.json");
-
-      expect(result).toEqual({
-        type: LockFileType.Npm,
-        path: join(mockWorkspace, "package-lock.json"),
-        filename: "package-lock.json",
-      });
-    });
-
-    it("should return lock file info for yarn.lock", () => {
-      vi.mocked(existsSync).mockReturnValue(true);
-
-      const result = detectLockFile("yarn.lock");
-
-      expect(result).toEqual({
-        type: LockFileType.Yarn,
-        path: join(mockWorkspace, "yarn.lock"),
-        filename: "yarn.lock",
-      });
-    });
-
-    it("should return lock file info for bun.lockb", () => {
-      vi.mocked(existsSync).mockReturnValue(true);
-
-      const result = detectLockFile("bun.lockb");
-
-      expect(result).toEqual({
-        type: LockFileType.Bun,
-        path: join(mockWorkspace, "bun.lockb"),
-        filename: "bun.lockb",
-      });
-    });
-
-    it("should return lock file info for bun.lock", () => {
-      vi.mocked(existsSync).mockReturnValue(true);
-
-      const result = detectLockFile("bun.lock");
-
-      expect(result).toEqual({
-        type: LockFileType.Bun,
-        path: join(mockWorkspace, "bun.lock"),
-        filename: "bun.lock",
-      });
-    });
-
-    it("should return undefined if explicit file does not exist", () => {
-      vi.mocked(existsSync).mockReturnValue(false);
-
-      const result = detectLockFile("pnpm-lock.yaml");
-
-      expect(result).toBeUndefined();
-    });
-
-    it("should handle absolute paths", () => {
-      vi.mocked(existsSync).mockReturnValue(true);
-
-      const absolutePath = "/custom/path/pnpm-lock.yaml";
-      const result = detectLockFile(absolutePath);
-
-      expect(result).toEqual({
-        type: LockFileType.Pnpm,
-        path: absolutePath,
-        filename: "pnpm-lock.yaml",
-      });
-    });
-
-    it("should resolve relative explicit paths from the provided search directory", () => {
-      vi.mocked(existsSync).mockReturnValue(true);
-
-      const webWorkspace = join(mockWorkspace, "web");
-      const result = detectLockFile("pnpm-lock.yaml", webWorkspace);
-
-      expect(result).toEqual({
-        type: LockFileType.Pnpm,
-        path: join(webWorkspace, "pnpm-lock.yaml"),
-        filename: "pnpm-lock.yaml",
-      });
-    });
-  });
-
-  describe("auto-detection", () => {
-    it("should detect pnpm-lock.yaml first (highest priority)", () => {
-      vi.mocked(readdirSync).mockReturnValue([
-        "package-lock.json",
-        "pnpm-lock.yaml",
-        "yarn.lock",
-      ] as unknown as ReturnType<typeof readdirSync>);
-
-      const result = detectLockFile();
-
-      expect(result).toEqual({
-        type: LockFileType.Pnpm,
-        path: join(mockWorkspace, "pnpm-lock.yaml"),
-        filename: "pnpm-lock.yaml",
-      });
-    });
-
-    it("should detect package-lock.json when pnpm-lock.yaml is absent", () => {
-      vi.mocked(readdirSync).mockReturnValue([
-        "package-lock.json",
-        "yarn.lock",
-      ] as unknown as ReturnType<typeof readdirSync>);
-
-      const result = detectLockFile();
-
-      expect(result).toEqual({
-        type: LockFileType.Npm,
-        path: join(mockWorkspace, "package-lock.json"),
-        filename: "package-lock.json",
-      });
-    });
-
-    it("should detect npm-shrinkwrap.json", () => {
-      vi.mocked(readdirSync).mockReturnValue(["npm-shrinkwrap.json"] as unknown as ReturnType<
-        typeof readdirSync
-      >);
-
-      const result = detectLockFile();
-
-      expect(result).toEqual({
-        type: LockFileType.Npm,
-        path: join(mockWorkspace, "npm-shrinkwrap.json"),
-        filename: "npm-shrinkwrap.json",
-      });
-    });
-
-    it("should detect yarn.lock when higher priority files are absent", () => {
-      vi.mocked(readdirSync).mockReturnValue(["yarn.lock"] as unknown as ReturnType<
-        typeof readdirSync
-      >);
-
-      const result = detectLockFile();
-
-      expect(result).toEqual({
-        type: LockFileType.Yarn,
-        path: join(mockWorkspace, "yarn.lock"),
-        filename: "yarn.lock",
-      });
-    });
-
-    it("should detect bun.lockb", () => {
-      vi.mocked(readdirSync).mockReturnValue(["bun.lockb"] as unknown as ReturnType<
-        typeof readdirSync
-      >);
-
-      const result = detectLockFile();
-
-      expect(result).toEqual({
-        type: LockFileType.Bun,
-        path: join(mockWorkspace, "bun.lockb"),
-        filename: "bun.lockb",
-      });
-    });
-
-    it("should detect bun.lock when bun.lockb is absent", () => {
-      vi.mocked(readdirSync).mockReturnValue(["bun.lock"] as unknown as ReturnType<
-        typeof readdirSync
-      >);
-
-      const result = detectLockFile();
-
-      expect(result).toEqual({
-        type: LockFileType.Bun,
-        path: join(mockWorkspace, "bun.lock"),
-        filename: "bun.lock",
-      });
-    });
-
-    it("should prioritize bun.lockb over bun.lock", () => {
-      vi.mocked(readdirSync).mockReturnValue(["bun.lock", "bun.lockb"] as unknown as ReturnType<
-        typeof readdirSync
-      >);
-
-      const result = detectLockFile();
-
-      expect(result).toEqual({
-        type: LockFileType.Bun,
-        path: join(mockWorkspace, "bun.lockb"),
-        filename: "bun.lockb",
-      });
-    });
-
-    it("should prioritize pnpm-lock.yaml over bun lock files", () => {
-      vi.mocked(readdirSync).mockReturnValue([
-        "bun.lockb",
-        "pnpm-lock.yaml",
-      ] as unknown as ReturnType<typeof readdirSync>);
-
-      const result = detectLockFile();
-
-      expect(result).toEqual({
-        type: LockFileType.Pnpm,
-        path: join(mockWorkspace, "pnpm-lock.yaml"),
-        filename: "pnpm-lock.yaml",
-      });
-    });
-
-    it("should return undefined when no lock files found", () => {
-      vi.mocked(readdirSync).mockReturnValue([
-        "package.json",
-        "src",
-        "README.md",
-      ] as unknown as ReturnType<typeof readdirSync>);
-
-      const result = detectLockFile();
-
-      expect(result).toBeUndefined();
-    });
-  });
 });
 
 describe("getConfiguredProjectDir", () => {
@@ -279,9 +39,9 @@ describe("getConfiguredProjectDir", () => {
   beforeEach(() => {
     vi.stubEnv("GITHUB_WORKSPACE", mockWorkspace);
     vi.mocked(existsSync).mockReturnValue(true);
-    vi.mocked(statSync).mockReturnValue({
+    vi.mocked(statSync, { partial: true }).mockReturnValue({
       isDirectory: () => true,
-    } as ReturnType<typeof statSync>);
+    });
   });
 
   afterEach(() => {
@@ -345,9 +105,9 @@ describe("getConfiguredProjectDir", () => {
   });
 
   it("should throw a clear error when working-directory is not a directory", () => {
-    vi.mocked(statSync).mockReturnValue({
+    vi.mocked(statSync, { partial: true }).mockReturnValue({
       isDirectory: () => false,
-    } as ReturnType<typeof statSync>);
+    });
 
     expect(() =>
       getConfiguredProjectDir({
@@ -375,9 +135,9 @@ describe("resolvePath", () => {
   beforeEach(() => {
     vi.stubEnv("GITHUB_WORKSPACE", mockWorkspace);
     vi.mocked(existsSync).mockReturnValue(true);
-    vi.mocked(statSync).mockReturnValue({
+    vi.mocked(statSync, { partial: true }).mockReturnValue({
       isDirectory: () => true,
-    } as ReturnType<typeof statSync>);
+    });
   });
 
   afterEach(() => {
@@ -450,9 +210,9 @@ describe("getInstallCwd", () => {
   beforeEach(() => {
     vi.stubEnv("GITHUB_WORKSPACE", mockWorkspace);
     vi.mocked(existsSync).mockReturnValue(true);
-    vi.mocked(statSync).mockReturnValue({
+    vi.mocked(statSync, { partial: true }).mockReturnValue({
       isDirectory: () => true,
-    } as ReturnType<typeof statSync>);
+    });
   });
 
   afterEach(() => {

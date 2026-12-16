@@ -45,6 +45,10 @@ inputs:
     description: "Whether to save enabled dependency and toolchain caches in the post action."
     required: false
     default: "true"
+  cache-prune:
+    description: "Prune a pnpm store restored from a fallback key before saving it. Requires pnpm 12.16.0 or later and a full, unfiltered install. Set to false to skip pruning."
+    required: false
+    default: "true"
   cache-toolchain:
     description: "Cache Vite+, the managed Node.js runtime, and the selected managed package manager. Requires exact Vite+ and Node.js versions. Independent of the project dependency cache."
     required: false

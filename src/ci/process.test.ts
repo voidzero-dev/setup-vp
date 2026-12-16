@@ -16,7 +16,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { isWindows } from "./platform.js";
 import { commandPath, getCommandOutput, run, runWithOutput } from "./process.js";
 
-const directories: string[] = [];
+const directories: Array<string> = [];
 afterEach(async () => {
   vi.unstubAllEnvs();
   for (const directory of directories.splice(0)) {
@@ -25,17 +25,17 @@ afterEach(async () => {
   }
 });
 
-describe("commandPath", () => {
-  function fixture(): { root: string; first: string; second: string; filename: string } {
-    const root = mkdtempSync(path.join(tmpdir(), "setup-vp-path-"));
-    directories.push(root);
-    const first = path.join(root, "first bin");
-    const second = path.join(root, "second bin");
-    mkdirSync(first);
-    mkdirSync(second);
-    return { root, first, second, filename: isWindows() ? "sfw.exe" : "sfw" };
-  }
+function fixture() {
+  const root = mkdtempSync(path.join(tmpdir(), "setup-vp-path-"));
+  directories.push(root);
+  const first = path.join(root, "first bin");
+  const second = path.join(root, "second bin");
+  mkdirSync(first);
+  mkdirSync(second);
+  return { root, first, second, filename: isWindows() ? "sfw.exe" : "sfw" };
+}
 
+describe("commandPath", () => {
   it("checks PATH order, skips directories and missing entries, and never executes the result", () => {
     const { root, first, second, filename } = fixture();
     const env = { PATH: [path.join(root, "missing"), first, second].join(path.delimiter) };
@@ -76,7 +76,9 @@ describe("commandPath", () => {
   it("excludes a case alias on a case-insensitive volume", (context) => {
     const { root, first, filename } = fixture();
     const alias = path.join(root, "FIRST BIN");
-    if (!existsSync(alias)) context.skip("requires a case-insensitive volume");
+    if (!existsSync(alias)) {
+      context.skip("requires a case-insensitive volume");
+    }
     writeFileSync(path.join(first, filename), "workspace executable", { mode: 0o755 });
     const originalCwd = process.cwd();
     try {
@@ -90,7 +92,9 @@ describe("commandPath", () => {
   it("keeps distinct directories that differ only in case on a case-sensitive volume", (context) => {
     const { root, first, filename } = fixture();
     const other = path.join(root, "FIRST BIN");
-    if (existsSync(other)) context.skip("requires a case-sensitive volume");
+    if (existsSync(other)) {
+      context.skip("requires a case-sensitive volume");
+    }
     mkdirSync(other);
     writeFileSync(path.join(first, filename), "workspace executable", { mode: 0o755 });
     writeFileSync(path.join(other, filename), "trusted executable", { mode: 0o755 });

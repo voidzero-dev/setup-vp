@@ -1,10 +1,10 @@
-import { describe, expect, it } from "vite-plus/test";
-import { escapeLoggingCommandData } from "./commands.js";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { escapeLoggingCommandData, logError, logInfo } from "./commands.js";
 
 describe("escapeLoggingCommandData", () => {
   it("escapes characters that could terminate logging commands", () => {
     expect(escapeLoggingCommandData("plain/path")).toBe("plain/path");
-    expect(escapeLoggingCommandData("C:\\Users\\dev")).toBe("C:\\Users\\dev");
+    expect(escapeLoggingCommandData(String.raw`C:\Users\dev`)).toBe(String.raw`C:\Users\dev`);
     expect(escapeLoggingCommandData("a%b")).toBe("a%AZP25b");
     expect(escapeLoggingCommandData("a;b")).toBe("a%3Bb");
     expect(escapeLoggingCommandData("a]b")).toBe("a%5Db");
@@ -17,12 +17,12 @@ describe("escapeLoggingCommandData", () => {
 describe("Azure logging commands", () => {
   it("renders prependpath and setvariable commands", async () => {
     const { prependPath, setVariable } = await import("./commands.js");
-    const stdout: string[] = [];
+    const stdout: Array<string> = [];
     const originalWrite = process.stdout.write.bind(process.stdout);
-    process.stdout.write = ((chunk: string | Uint8Array) => {
+    process.stdout.write = (chunk: string | Uint8Array) => {
       stdout.push(String(chunk));
       return true;
-    }) as typeof process.stdout.write;
+    };
 
     try {
       prependPath("/tmp/vp/bin");
@@ -34,5 +34,25 @@ describe("Azure logging commands", () => {
     } finally {
       process.stdout.write = originalWrite;
     }
+  });
+});
+
+describe("Azure plain diagnostics", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    ["log", logInfo],
+    ["error", logError],
+  ] as const)("neutralizes command prefixes in console.%s", (method, log) => {
+    const output = vi.spyOn(console, method).mockImplementation(() => {});
+    const plainMessage = "Resolved Node.js version '22.23.1' from package.json";
+
+    log(plainMessage);
+    log("Inline ##vso[ marker\r\n##[ formatting marker");
+
+    expect(output).toHaveBeenNthCalledWith(1, plainMessage);
+    expect(output).toHaveBeenNthCalledWith(2, "Inline # #vso[ marker\r\n# #[ formatting marker");
   });
 });

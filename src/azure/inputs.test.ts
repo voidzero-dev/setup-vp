@@ -48,7 +48,7 @@ describe("parseAzureInputs", () => {
 });
 
 describe("resolveProjectDirFromInputs", () => {
-  const tempDirs: string[] = [];
+  const tempDirs: Array<string> = [];
 
   it("resolves workingDirectory against the Azure workspace root", () => {
     const root = mkdtempSync(path.join(tmpdir(), "setup-vp-azure-"));
@@ -71,6 +71,8 @@ describe("resolveProjectDirFromInputs", () => {
     });
 
     expect(projectDir).toBe(child);
-    for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+    for (const dir of tempDirs.splice(0)) {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

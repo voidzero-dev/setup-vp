@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 import { parseFlowArray, parseRunInstall, runInstall } from "./run-install.js";
 import { runWithOutput } from "../ci/process.js";
 
-const tempDirs: string[] = [];
+const tempDirs: Array<string> = [];
 
 function tempDir(): string {
   const dir = mkdtempSync(path.join(tmpdir(), "setup-vp-test-"));

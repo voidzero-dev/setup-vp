@@ -42,12 +42,12 @@ export interface InstallScriptUrls {
    * Script URLs pinned to the git ref matching the requested version; empty
    * when the version cannot be mapped to a ref.
    */
-  pinned: string[];
+  pinned: Array<string>;
   /**
    * Latest-script URLs: the viteplus.dev CDN first, then the vite-plus repo
    * main branch, so a CDN/edge incident doesn't fully block CI.
    */
-  latest: string[];
+  latest: Array<string>;
 }
 
 export function getInstallScriptUrls(
@@ -72,7 +72,11 @@ function installScriptRef(version: string): string | undefined {
   // the ref. Check the commit shape first: it also matches the exact-version
   // regex but must resolve to the commit, not a `v0.0.0-commit.*` tag.
   const sha = pkgPrNewCommitSha(version);
-  if (sha) return sha.toLowerCase();
-  if (EXACT_RELEASE_VERSION_RE.test(version)) return `v${version}`;
+  if (sha) {
+    return sha.toLowerCase();
+  }
+  if (EXACT_RELEASE_VERSION_RE.test(version)) {
+    return `v${version}`;
+  }
   return undefined;
 }
