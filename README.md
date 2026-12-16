@@ -305,7 +305,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     container:
-      image: alpine:3.21
+      image: alpine:3.25
     steps:
       - run: apk add --no-cache bash curl gcompat libstdc++
       - uses: actions/checkout@v7
