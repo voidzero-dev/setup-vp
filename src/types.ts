@@ -1,21 +1,5 @@
 import type { PackageManagerConfig } from "./ci/package-manager.js";
-import { z } from "zod/mini";
-
-// Run install configuration schema
-export const RunInstallSchema = z.object({
-  cwd: z.optional(z.string()),
-  args: z.optional(z.array(z.string())),
-});
-
-export const RunInstallInputSchema = z.union([
-  z.null(),
-  z.boolean(),
-  RunInstallSchema,
-  z.array(RunInstallSchema),
-]);
-
-export type RunInstallInput = z.infer<typeof RunInstallInputSchema>;
-export type RunInstall = z.infer<typeof RunInstallSchema>;
+import type { RunInstallEntry } from "./ci/types.js";
 
 // Main inputs interface
 export interface Inputs {
@@ -26,7 +10,7 @@ export interface Inputs {
   readonly nodeManager?: boolean;
   readonly packageManager?: PackageManagerConfig;
   readonly workingDirectory?: string;
-  readonly runInstall: Array<RunInstall>;
+  readonly runInstall: Array<RunInstallEntry>;
   readonly sfw: boolean;
   readonly cache: boolean;
   readonly cacheToolchain?: boolean;
