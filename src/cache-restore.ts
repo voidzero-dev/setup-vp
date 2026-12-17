@@ -3,7 +3,8 @@ import { hashFiles } from "@actions/glob";
 import { warning, info, debug, saveState, setOutput } from "@actions/core";
 import { arch, platform } from "node:os";
 import { dirname } from "node:path";
-import type { Inputs, RunInstall } from "./types.js";
+import type { Inputs } from "./types.js";
+import type { RunInstallEntry } from "./ci/types.js";
 import { LockFileType, State, Outputs } from "./types.js";
 import { detectLockFile } from "./ci/cache.js";
 import { getCacheDirectories, getConfiguredProjectDir } from "./utils.js";
@@ -12,7 +13,7 @@ const PNPM_FILTER_RE = /^(?:--filter(?:-prod)?(?:=|$)|-F)/;
 
 // A filtered install can leave a previous full install's workspace state in place.
 // Include flags passed through to pnpm after `--`.
-function isFilteredInstall({ args }: RunInstall): boolean {
+function isFilteredInstall({ args }: RunInstallEntry): boolean {
   return args?.some((arg) => PNPM_FILTER_RE.test(arg)) ?? false;
 }
 

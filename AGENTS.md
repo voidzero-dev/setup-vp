@@ -5,7 +5,7 @@ setup-vp installs [Vite+](https://viteplus.dev) (`vp`) through GitHub Actions, G
 ## Context by Task
 
 - For development setup, commands, and releases, follow [CONTRIBUTING.md](CONTRIBUTING.md).
-- For GitHub Actions behavior, start with `action.yml` and `src/index.ts`; input parsing and schemas live in `src/inputs.ts` and `src/types.ts`.
+- For GitHub Actions behavior, start with `action.yml` and `src/index.ts`; see `src/inputs.ts` for input parsing and `src/types.ts` for input types.
 - For GitLab, Azure, or CircleCI behavior, start with `src/gitlab/index.ts`, `src/azure/index.ts`, or `src/circleci/index.ts` and the corresponding templates and bootstrap scripts in `gitlab/`, `azure/`, or `circleci/`. See [Integration Design](CONTRIBUTING.md#integration-design) for the design references.
 - For behavior shared across integrations, start with `src/ci/` and the corresponding adapters under `src/`, `src/gitlab/`, `src/azure/`, and `src/circleci/`.
 

@@ -211,6 +211,8 @@ action warns and falls back to `latest`. (Auto-detection instead resolves a
 
 ### Advanced Run Install
 
+`run-install` accepts a boolean, a single object, or a list of objects. Each object can contain `cwd` as a string and `args` as a list of strings. The action rejects unknown keys before installing Vite+.
+
 ```yaml
 steps:
   - uses: actions/checkout@v7
@@ -342,7 +344,7 @@ jobs:
 | `node-manager`          | Control Vite+'s Node.js manager: `false` keeps the runner's Node.js, `true` leaves the installer default unchanged | No       | Auto (on for CI)      |
 | `package-manager`       | Opt out of management for all package managers or individual npm, pnpm, yarn, and bun families (Vite+ 0.3.1+)      | No       | Unset (enabled on CI) |
 | `working-directory`     | Project directory used for relative paths, lockfile auto-detection, environment checks, and default install        | No       | Workspace root        |
-| `run-install`           | Run `vp install` after setup. Accepts boolean or YAML object with `cwd`/`args`                                     | No       | `true`                |
+| `run-install`           | Run `vp install` after setup. Accepts a boolean, a YAML object, or a list of objects with `cwd` and `args`         | No       | `true`                |
 | `sfw`                   | Wrap `vp install` with [Socket Firewall Free](https://docs.socket.dev/docs/socket-firewall-free) (`sfw`)           | No       | `false`               |
 | `cache`                 | Enable caching of project dependencies                                                                             | No       | `false`               |
 | `cache-toolchain`       | Cache Vite+, managed Node.js, and the selected package manager in GitHub Actions. Requires exact versions          | No       | `false`               |
