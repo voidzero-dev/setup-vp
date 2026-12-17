@@ -66,7 +66,7 @@ image), disable it so `vp` and its shims use that Node.js:
 ```yaml
 steps:
   - uses: actions/checkout@v7
-  - uses: actions/setup-node@v5
+  - uses: actions/setup-node@v7
     with:
       node-version: 24
   - uses: voidzero-dev/setup-vp@v1.23.1
@@ -308,7 +308,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     container:
-      image: alpine:3.21
+      image: alpine:3.25
     steps:
       - run: apk add --no-cache bash curl gcompat libstdc++
       - uses: actions/checkout@v7
@@ -322,7 +322,7 @@ jobs:
   test:
     strategy:
       matrix:
-        node-version: ["20", "22", "24"]
+        node-version: ["22", "24", "26"]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
