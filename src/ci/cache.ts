@@ -1,8 +1,8 @@
-import path from "node:path";
-import { basename, isAbsolute, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { existsSync, readdirSync } from "node:fs";
 import { hasField } from "./object.js";
 import { getCommandOutput } from "./process.js";
+import { resolvePath } from "./project.js";
 import type { LockFileInfo, LockFileType, LogFn } from "./types.js";
 import { LockFileType as LockType } from "./types.js";
 
@@ -15,10 +15,6 @@ const LOCK_FILES: Array<{ filename: string; type: LockFileType }> = [
   { filename: "npm-shrinkwrap.json", type: LockType.Npm },
   { filename: "yarn.lock", type: LockType.Yarn },
 ];
-
-function resolvePath(filePath: string, baseDir: string): string {
-  return isAbsolute(filePath) ? filePath : join(baseDir, filePath);
-}
 
 function inferLockFileType(fullPath: string, filename: string): LockFileInfo {
   if (filename.includes("pnpm")) {
@@ -105,7 +101,7 @@ export function prepareCacheMetadata(options: {
     return { ready: false };
   }
 
-  const lockDir = path.dirname(lockFile.path);
+  const lockDir = dirname(lockFile.path);
   const cachePath = getCommandOutput("vp", ["pm", "cache", "dir"], { cwd: lockDir });
   if (!cachePath) {
     logWarning?.(

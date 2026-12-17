@@ -17,7 +17,8 @@ import type { Inputs } from "./types.js";
 import { resolveNodeVersionFile } from "./node-version-file.js";
 import { resolveVitePlusVersion } from "./version-file.js";
 import { configAuthentication, propagateProjectNpmrcAuth } from "./auth.js";
-import { getConfiguredProjectDir, parseInstalledVpVersion } from "./utils.js";
+import { getConfiguredProjectDir } from "./utils.js";
+import { parseInstalledVpVersion } from "./ci/version.js";
 
 export async function runMain(inputs: Inputs): Promise<void> {
   // Mark that post action should run

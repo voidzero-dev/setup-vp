@@ -2,50 +2,19 @@ import { warning, debug } from "@actions/core";
 import { getExecOutput } from "@actions/exec";
 import { existsSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join, relative, sep } from "node:path";
+import { join } from "node:path";
 import type { Inputs } from "./types.js";
 import { LockFileType } from "./types.js";
 import { isWindows } from "./ci/platform.js";
-
-const VP_VERSION_RE = /^\s*vp\s+v?(\d[^\s]*)/im;
-const LEGACY_GLOBAL_VERSION_RE = /Global:\s*v?(\d[^\s]*)/i;
+import { resolvePath } from "./ci/project.js";
 
 export function getVitePlusHome(): string {
   const home = isWindows() ? process.env.USERPROFILE : process.env.HOME;
   return join(home || homedir(), ".vite-plus");
 }
 
-// Is `child` at or below `parent`? Used to bound upward directory walks (catalog
-// sources, lockfiles) to the workspace root. A leading ".." *segment* means the
-// path escaped `parent`; guard the segment boundary so a child directory merely
-// named "..foo" is not misclassified as outside.
-export function isWithin(child: string, parent: string): boolean {
-  const rel = relative(parent, child);
-  if (isAbsolute(rel)) {
-    return false;
-  } // different root/drive
-  return rel !== ".." && !rel.startsWith(`..${sep}`);
-}
-
-/**
- * Extract the installed global Vite+ version from `vp --version` output.
- *
- * vp >= 0.2 prints the global version as `vp v0.2.0` on the first line; older
- * builds printed `- Global: v0.2.0`. Support both so the reported `version`
- * output stays correct across vp releases (a lone anchored regex silently broke
- * when the format changed). Returns "unknown" when neither shape matches.
- */
-export function parseInstalledVpVersion(versionOutput: string): string {
-  const match = versionOutput.match(VP_VERSION_RE) ?? versionOutput.match(LEGACY_GLOBAL_VERSION_RE);
-  return match?.[1] ?? "unknown";
-}
-
 export function getWorkspaceDir(): string {
   return process.env.GITHUB_WORKSPACE || process.cwd();
-}
-
-export function resolvePath(filePath: string, baseDir: string): string {
-  return isAbsolute(filePath) ? filePath : join(baseDir, filePath);
 }
 
 export function getConfiguredProjectDir(inputs: Inputs): string {

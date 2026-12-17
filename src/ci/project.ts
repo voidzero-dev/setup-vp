@@ -16,9 +16,7 @@ export function resolveProjectDirectory(options: {
   workspaceRoot: string;
 }): string {
   const { workingDirectory, workspaceRoot } = options;
-  const projectDir = path.isAbsolute(workingDirectory)
-    ? workingDirectory
-    : path.join(workspaceRoot, workingDirectory);
+  const projectDir = resolvePath(workingDirectory, workspaceRoot);
 
   try {
     if (!statSync(projectDir).isDirectory()) {
