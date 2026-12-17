@@ -1,9 +1,8 @@
 import { getInput, getBooleanInput } from "@actions/core";
-import { parse as parseYaml } from "yaml";
+import { parseRunInstall } from "./ci/run-install.js";
 import { parsePackageManager } from "./ci/package-manager.js";
 import { parseNodeManager } from "./ci/node-manager.js";
-import type { Inputs, RunInstall } from "./types.js";
-import { RunInstallInputSchema } from "./types.js";
+import type { Inputs } from "./types.js";
 
 export function getInputs(): Inputs {
   const nodeVersion = getInput("node-version") || undefined;
@@ -35,33 +34,4 @@ export function getInputs(): Inputs {
     registryUrl: getInput("registry-url") || undefined,
     scope: getInput("scope") || undefined,
   };
-}
-
-function parseRunInstall(input: string): Array<RunInstall> {
-  if (!input || input === "false" || input === "null") {
-    return [];
-  }
-
-  // Handle boolean true
-  if (input === "true") {
-    return [{}];
-  }
-
-  // Parse YAML/JSON input
-  const parsed: unknown = parseYaml(input);
-
-  const result = RunInstallInputSchema.safeParse(parsed);
-  if (!result.success) {
-    throw new Error(
-      `Invalid run-install input: ${result.error.issues.map((issue) => issue.message).join(", ")}`,
-      { cause: result.error },
-    );
-  }
-  if (!result.data) {
-    return [];
-  }
-  if (result.data === true) {
-    return [{}];
-  }
-  return Array.isArray(result.data) ? result.data : [result.data];
 }

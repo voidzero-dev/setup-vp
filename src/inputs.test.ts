@@ -156,6 +156,26 @@ describe("getInputs", () => {
     expect(inputs.runInstall).toEqual([{ cwd: "./app" }, { cwd: "./lib" }]);
   });
 
+  it.each([
+    ["cwd: web\narg: [--ignore-scripts]", "unsupported run-install key: arg"],
+    ["- cwd: app\n- cww: lib", "unsupported run-install key: cww"],
+    ["cwd: 123", "run-install.cwd must be a string"],
+    ["args: --prod", "run-install.args must be an array of strings"],
+  ])("rejects invalid run-install input: %s", (input, message) => {
+    vi.mocked(getInput).mockImplementation((name) => (name === "run-install" ? input : ""));
+    expect(() => getInputs()).toThrow(message);
+  });
+
+  it.each(["", "null", "[]"])("skips installation for run-install %j", (input) => {
+    vi.mocked(getInput).mockImplementation((name) => (name === "run-install" ? input : ""));
+    expect(getInputs().runInstall).toEqual([]);
+  });
+
+  it("treats an empty run-install object as a default install", () => {
+    vi.mocked(getInput).mockImplementation((name) => (name === "run-install" ? "{}" : ""));
+    expect(getInputs().runInstall).toEqual([{}]);
+  });
+
   it("should parse cache input", () => {
     vi.mocked(getInput).mockReturnValue("");
     vi.mocked(getBooleanInput).mockImplementation((name) => {
