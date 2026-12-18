@@ -1,11 +1,9 @@
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vite-plus/test";
 
-// Mock external dependencies before importing the SUT so the module's
-// in-file references resolve to the mocked versions. setupSfw / installSfw
-// call findSfwOnPath / isSfwSupported / installSfw directly within the
-// module, so we drive them by stubbing process.platform and the external
-// dependencies (@actions/core, @actions/cache, @actions/exec,
-// commandPath, node:fs).
 vi.mock("@actions/core", () => ({
   info: vi.fn(),
   warning: vi.fn(),
@@ -19,11 +17,8 @@ vi.mock("@actions/exec", () => ({
   exec: vi.fn(),
 }));
 vi.mock("./ci/process.js", () => ({ commandPath: vi.fn() }));
-vi.mock(import("node:fs"), async (importOriginal) => ({
-  ...(await importOriginal()),
-  chmodSync: vi.fn(),
-  existsSync: vi.fn(),
-  mkdirSync: vi.fn(),
+vi.mock("./ci/sfw-release-digests.js", () => ({
+  getSfwAssetDigest: () => createHash("sha256").update("binary").digest("hex"),
 }));
 vi.mock("node:timers/promises", () => ({
   setTimeout: vi.fn().mockResolvedValue(undefined),
@@ -33,7 +28,6 @@ import { restoreCache, saveCache } from "@actions/cache";
 import { addPath, info, warning } from "@actions/core";
 import { exec } from "@actions/exec";
 import { commandPath } from "./ci/process.js";
-import { existsSync } from "node:fs";
 import { SFW_VERSION } from "./ci/install-sfw.js";
 import { getSfwAssetName, installSfw, isSfwSupported, setupSfw } from "./install-sfw.js";
 import type { Inputs } from "./types.js";
@@ -155,10 +149,6 @@ describe("setupSfw", () => {
   beforeEach(() => {
     vi.resetAllMocks();
     stubPlatform("linux", "x64");
-    // existsSync is shared between isMuslLinux's /etc/alpine-release probe
-    // and installSfw's binary-exists check — default to "no alpine, no
-    // binary yet" and let individual tests override.
-    vi.mocked(existsSync).mockReturnValue(false);
   });
 
   afterEach(() => {
@@ -250,37 +240,71 @@ describe("setupSfw", () => {
   });
 });
 
+function mockDownload(contents: string) {
+  vi.mocked(exec).mockImplementation(async (shell, args, options) => {
+    const windows = shell === "pwsh";
+    const filename = windows ? "sfw.exe" : "sfw";
+    expect(args?.[1]).toContain(`${windows ? "-OutFile" : "-o"} '${filename}'`);
+    writeFileSync(join(options!.cwd!, filename), contents);
+    return 0;
+  });
+}
+
 describe("installSfw", () => {
+  let root: string;
+  let cachedFile: string;
+
   beforeEach(() => {
+    root = realpathSync(mkdtempSync(join(tmpdir(), "setup-vp-sfw-")));
+    cachedFile = join(root, "sfw-bin", "sfw");
+    vi.stubEnv("RUNNER_TEMP", root);
     vi.resetAllMocks();
     stubPlatform("linux", "x64");
     vi.spyOn(process.report, "getReport").mockReturnValue({
       header: { glibcVersionRuntime: "2.39" },
     });
-    // existsSync needs nuance: /etc/alpine-release → false (glibc), and
-    // the downloaded binary path → true (so we proceed to chmod + addPath).
-    vi.mocked(existsSync).mockImplementation((path) => {
-      const p = String(path);
-      if (p.endsWith("/etc/alpine-release")) {
-        return false;
-      }
-      return true; // the sfw binary path under $RUNNER_TEMP
-    });
+    mockDownload("binary");
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllEnvs();
     Object.defineProperty(process, "platform", { value: originalPlatform, configurable: true });
     Object.defineProperty(process, "arch", { value: originalArch, configurable: true });
+    rmSync(root, { recursive: true, force: true });
   });
 
-  it("uses the cached binary and skips download on a cache hit", async () => {
+  function restoreBinary(contents: string) {
+    mkdirSync(dirname(cachedFile));
+    writeFileSync(cachedFile, contents);
     vi.mocked(restoreCache).mockResolvedValueOnce(`sfw-${SFW_VERSION}-linux-x64-glibc`);
-    await installSfw();
-    expect(exec).not.toHaveBeenCalled(); // no download attempted
-    expect(saveCache).not.toHaveBeenCalled(); // no re-save on hit
-    expect(addPath).toHaveBeenCalledTimes(1);
-    expect(info).toHaveBeenCalledWith(expect.stringContaining("restored from cache"));
+  }
+
+  it("executes a private copy of a verified cache hit", async () => {
+    restoreBinary("binary");
+    const executable = await installSfw();
+    writeFileSync(cachedFile, "changed after verification");
+    expect(readFileSync(executable, "utf8")).toBe("binary");
+    expect(exec).not.toHaveBeenCalled();
+    expect(saveCache).not.toHaveBeenCalled();
+    expect(addPath).toHaveBeenCalledExactlyOnceWith(dirname(executable));
+  });
+
+  it("downloads a verified replacement for an invalid cache entry", async () => {
+    restoreBinary("corrupt");
+    const executable = await installSfw();
+    expect(warning).toHaveBeenCalledWith(expect.stringContaining("invalid cached sfw"));
+    expect(exec).toHaveBeenCalledTimes(1);
+    expect(readFileSync(executable, "utf8")).toBe("binary");
+    expect(addPath).toHaveBeenCalledExactlyOnceWith(dirname(executable));
+  });
+
+  it("retries a digest mismatch and never exposes or caches an unverified download", async () => {
+    mockDownload("corrupt");
+    await expect(setupSfw(makeInputs())).rejects.toThrow("SHA-256 mismatch");
+    expect(exec).toHaveBeenCalledTimes(2);
+    expect(addPath).not.toHaveBeenCalled();
+    expect(saveCache).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -296,13 +320,17 @@ describe("installSfw", () => {
         vi.spyOn(process.report, "getReport").mockReturnValue({ header: {} });
       }
       vi.mocked(restoreCache).mockResolvedValueOnce(undefined);
-      vi.mocked(exec).mockResolvedValueOnce(0);
       vi.mocked(saveCache).mockResolvedValueOnce(123);
 
-      await installSfw();
+      const { executable } = await setupSfw(makeInputs());
+      expect(process.report.getReport).toHaveBeenCalledTimes(platform === "linux" ? 1 : 0);
+      const filename = platform === "win32" ? "sfw.exe" : "sfw";
+      const cacheDir = join(root, "sfw-bin");
+      expect(readFileSync(join(cacheDir, filename), "utf8")).toBe("binary");
+      expect(dirname(executable)).not.toBe(cacheDir);
 
       const cacheKey = `sfw-${SFW_VERSION}-${platform}-${arch}-${isMusl ? "musl" : "glibc"}`;
-      expect(restoreCache).toHaveBeenCalledExactlyOnceWith([expect.any(String)], cacheKey);
+      expect(restoreCache).toHaveBeenCalledExactlyOnceWith([cacheDir], cacheKey);
       expect(exec).toHaveBeenCalledExactlyOnceWith(
         shell,
         [
@@ -311,26 +339,32 @@ describe("installSfw", () => {
             `https://github.com/SocketDev/sfw-free/releases/download/${SFW_VERSION}/${asset}`,
           ),
         ],
-        { ignoreReturnCode: true },
+        { cwd: dirname(executable) },
       );
-      expect(saveCache).toHaveBeenCalledExactlyOnceWith([expect.any(String)], cacheKey);
+      expect(saveCache).toHaveBeenCalledExactlyOnceWith([cacheDir], cacheKey);
       expect(info).toHaveBeenCalledWith(expect.stringContaining("sfw cached under key"));
     },
   );
 
   it("falls through to download when cache restore throws", async () => {
     vi.mocked(restoreCache).mockRejectedValueOnce(new Error("cache service down"));
-    vi.mocked(exec).mockResolvedValueOnce(0);
     await installSfw();
     expect(warning).toHaveBeenCalledWith(expect.stringContaining("cache restore failed"));
-    expect(exec).toHaveBeenCalledTimes(1); // still downloaded
+    expect(exec).toHaveBeenCalledTimes(1);
   });
 
-  it("continues without throwing when cache save fails", async () => {
-    vi.mocked(restoreCache).mockResolvedValueOnce(undefined);
-    vi.mocked(exec).mockResolvedValueOnce(0);
+  it("warns and continues when cache save throws", async () => {
     vi.mocked(saveCache).mockRejectedValueOnce(new Error("ReserveCacheError"));
-    await expect(installSfw()).resolves.toEqual(expect.stringMatching(/[\\/]sfw-bin[\\/]sfw$/));
-    expect(warning).toHaveBeenCalledWith(expect.stringContaining("cache save failed"));
+    const executable = await installSfw();
+    expect(readFileSync(executable, "utf8")).toBe("binary");
+    expect(warning).toHaveBeenCalledWith(expect.stringContaining("ReserveCacheError"));
+  });
+
+  it("continues without reporting a successful upload when cache save returns -1", async () => {
+    vi.mocked(saveCache).mockResolvedValueOnce(-1);
+    const executable = await installSfw();
+    expect(readFileSync(executable, "utf8")).toBe("binary");
+    expect(saveCache).toHaveBeenCalledTimes(1);
+    expect(info).not.toHaveBeenCalledWith(expect.stringContaining("sfw cached under key"));
   });
 });

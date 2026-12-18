@@ -2,7 +2,7 @@ import { restoreCache, saveCache } from "@actions/cache";
 import { addPath, setFailed } from "@actions/core";
 import { exec } from "@actions/exec";
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { hash } from "node:crypto";
 import {
   copyFileSync,
   existsSync,
@@ -40,10 +40,11 @@ vi.mock(import("@actions/exec"), async (importOriginal) => ({
 }));
 
 const fixtureScript = '#!/bin/sh\nprintf "%s\\n" "$0" "$@" > "$SETUP_VP_EXECUTION_MARKER"\n';
+let fixtureDigest: string | undefined;
 vi.mock("./ci/sfw-release-digests.js", () => ({
   getSfwAssetDigest: () => {
-    const binary = isWindows() ? readFileSync(process.execPath) : fixtureScript;
-    return createHash("sha256").update(binary).digest("hex");
+    fixtureDigest ??= hash("sha256", isWindows() ? readFileSync(process.execPath) : fixtureScript);
+    return fixtureDigest;
   },
 }));
 
@@ -147,14 +148,19 @@ process.exit(0);`,
             writeExecutable(binary);
             vi.mocked(restoreCache).mockResolvedValue("cached");
           }
-          vi.mocked(exec).mockImplementation(async () => {
-            writeExecutable(binary);
+          vi.mocked(exec).mockImplementation(async (_command, args, options) => {
+            expect(args?.[1]).toContain(`${isWindows() ? "-OutFile" : "-o"} '${filename}'`);
+            writeExecutable(path.join(options!.cwd!, filename));
             return 0;
           });
           command = await setupGitHubSfw(inputs);
           expect(exec).toHaveBeenCalledTimes(source === "download" ? 1 : 0);
           expect(saveCache).toHaveBeenCalledTimes(source === "download" ? 1 : 0);
           expect(addPath).toHaveBeenCalledTimes(source === "existing" ? 0 : 1);
+          if (source !== "existing") {
+            expect(command.executable).not.toBe(binary);
+            expect(addPath).toHaveBeenCalledWith(path.dirname(command.executable));
+          }
         }
 
         expect(command.sfw).toBe(true);
