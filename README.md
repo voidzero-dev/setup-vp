@@ -275,7 +275,7 @@ steps:
 
 For Vite+ preview builds (`0.0.0-commit.<40-character SHA>`), setup-vp automatically disables `sfw`, even when it is enabled, and logs a warning. Dependency installation runs with plain `vp install`. This applies to GitHub Actions, GitLab CI/CD, and Azure Pipelines, including when `sfw` is already on `PATH`.
 
-When setup-vp installs `sfw`, it checks the SHA-256 hash of each download or cached copy against the pinned release for the runner's platform. If a cached copy fails verification, setup-vp downloads a fresh copy. If both download attempts fail verification, setup fails before `vp install` runs.
+The action pins the `sfw` version it downloads so a re-run of the same commit gets the same binary.
 
 #### Use an existing `sfw` installation
 
