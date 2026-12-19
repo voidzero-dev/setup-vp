@@ -12,12 +12,14 @@ const publisher = parseYaml(
 const validation = publisher.jobs.publish.steps[0];
 const head = "a".repeat(40);
 const trustedSha = "b".repeat(40);
+const automation = { type: "Bot", login: "github-actions[bot]" };
 
-function fixture() {
+function fixture(sender = { type: "User", login: "maintainer" }) {
   const context = {
     repo: { owner: "upstream", repo: "setup-vp" },
     sha: trustedSha,
     payload: {
+      sender,
       repository: { default_branch: "main" },
     },
   };
@@ -36,14 +38,25 @@ function fixture() {
   const pr = {
     number: 123,
     state: "open",
+    user: { login: "renovate[bot]" },
     head: { sha: head, ref: "renovate/vite-plus", repo: { full_name: "upstream/setup-vp" } },
     base: { ref: "main", repo: { full_name: "upstream/setup-vp" } },
     labels: [{ name: "needs-bundle-rebuild" }],
   };
+  const commit = {
+    author: { login: "renovate[bot]" },
+    commit: { verification: { verified: true } },
+  };
+  const buildJob = { name: build.jobs.rebuild.name, run_attempt: 2, conclusion: "success" };
   const github = {
+    paginate: vi.fn().mockResolvedValue([buildJob]),
     rest: {
-      actions: { getWorkflowRun: vi.fn().mockResolvedValue({ data: run }) },
+      actions: {
+        getWorkflowRun: vi.fn().mockResolvedValue({ data: run }),
+        listJobsForWorkflowRun: vi.fn(),
+      },
       repos: {
+        getCommit: vi.fn().mockResolvedValue({ data: commit }),
         getContent: vi.fn().mockResolvedValue({ data: { type: "file", sha: "workflow-blob" } }),
       },
       pulls: { get: vi.fn().mockResolvedValue({ data: pr }) },
@@ -57,15 +70,17 @@ function fixture() {
     },
   };
   const env = { BUILD_RUN_ID: "42" };
+  const wait = vi.fn((resolve: () => void) => resolve());
   const execute = async (step: { with: { script: string } }): Promise<void> => {
     await runInNewContext(`(async () => {\n${step.with.script}\n})()`, {
       github,
       context,
       core,
+      setTimeout: wait,
       process: { env },
     });
   };
-  return { context, run, env, pr, github, outputs, execute };
+  return { context, run, env, pr, commit, buildJob, github, outputs, wait, execute };
 }
 
 it("identifies the PR and exact build commit in the run name", () => {
@@ -85,7 +100,111 @@ it("identifies the PR and exact build commit in the run name", () => {
   );
 });
 
+describe("automatic bundle publication", () => {
+  it("waits for the dispatching run to finish and verifies the Renovate head", async () => {
+    const f = fixture(automation);
+    f.github.rest.actions.getWorkflowRun.mockResolvedValueOnce({
+      data: { ...f.run, status: "in_progress", conclusion: null },
+    });
+    await f.execute(validation);
+    expect(f.wait).toHaveBeenCalledOnce();
+    expect(f.github.rest.actions.getWorkflowRun).toHaveBeenCalledTimes(2);
+    expect(f.github.rest.repos.getCommit).toHaveBeenCalledExactlyOnceWith({
+      ...f.context.repo,
+      ref: head,
+    });
+    expect(f.outputs.ready).toBe("true");
+  });
+
+  it("rejects a dispatching run that ultimately fails", async () => {
+    const f = fixture(automation);
+    f.github.rest.actions.getWorkflowRun.mockResolvedValueOnce({
+      data: { ...f.run, status: "in_progress", conclusion: null },
+    });
+    f.run.conclusion = "failure";
+    await expect(f.execute(validation)).rejects.toThrow("completed same-repository PR rebuild");
+    expect(f.outputs).toEqual({});
+  });
+
+  it("uses the latest build artifact when only the dispatch job was retried", async () => {
+    const f = fixture(automation);
+    f.run.run_attempt = 3;
+    f.github.paginate.mockResolvedValue([
+      { ...f.buildJob, run_attempt: 1 },
+      { name: "Request bundle publication", run_attempt: 3, conclusion: "success" },
+      f.buildJob,
+    ]);
+    await f.execute(validation);
+    expect(f.github.paginate).toHaveBeenCalledWith(f.github.rest.actions.listJobsForWorkflowRun, {
+      ...f.context.repo,
+      run_id: 42,
+      filter: "all",
+      per_page: 100,
+    });
+    expect(f.outputs["run-attempt"]).toBe(2);
+  });
+
+  it("never falls back to an older artifact if the latest build was skipped", async () => {
+    const f = fixture(automation);
+    f.github.paginate.mockResolvedValue([
+      { ...f.buildJob, run_attempt: 1 },
+      { ...f.buildJob, conclusion: "skipped" },
+    ]);
+    await expect(f.execute(validation)).rejects.toThrow("latest bundle build job");
+    expect(f.outputs).toEqual({});
+  });
+
+  it.each(["author", "branch", "base", "commit author", "signature"])(
+    "skips an ineligible Renovate %s",
+    async (change) => {
+      const f = fixture(automation);
+      if (change === "author") {
+        f.pr.user.login = "maintainer";
+      }
+      if (change === "branch") {
+        f.pr.head.ref = "renovate-other/vite-plus";
+        f.run.head_branch = f.pr.head.ref;
+      }
+      if (change === "base") {
+        f.pr.base.ref = "release";
+      }
+      if (change === "commit author") {
+        f.commit.author.login = "maintainer";
+      }
+      if (change === "signature") {
+        f.commit.commit.verification.verified = false;
+      }
+      await f.execute(validation);
+      expect(f.outputs).toEqual({});
+    },
+  );
+
+  it("does not treat a different bot as a manual dispatch", async () => {
+    const f = fixture({ type: "Bot", login: "other[bot]" });
+    f.pr.user.login = "maintainer";
+    await f.execute(validation);
+    expect(f.outputs).toEqual({});
+  });
+
+  it("fails closed if GitHub cannot verify the commit", async () => {
+    const f = fixture(automation);
+    f.github.rest.repos.getCommit.mockRejectedValue(new Error("API failure"));
+    await expect(f.execute(validation)).rejects.toThrow("API failure");
+    expect(f.outputs).toEqual({});
+  });
+});
+
 describe("bundle build provenance", () => {
+  it("keeps manual publishing available for a reviewed non-Renovate PR", async () => {
+    const f = fixture();
+    f.pr.user.login = "maintainer";
+    f.pr.head.ref = "update-package";
+    f.run.head_branch = f.pr.head.ref;
+    await f.execute(validation);
+    expect(f.outputs.ready).toBe("true");
+    expect(f.github.rest.repos.getCommit).not.toHaveBeenCalled();
+  });
+
   it("accepts a labeled PR only after checking its workflow and current head", async () => {
     const f = fixture();
     await f.execute(validation);

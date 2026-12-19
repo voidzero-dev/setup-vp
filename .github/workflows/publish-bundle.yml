@@ -1,6 +1,7 @@
 name: Publish rebuilt action bundle
 
-# Maintainers dispatch this publisher on main after reviewing a completed build.
+# The rebuild workflow dispatches this publisher on main for Renovate.
+# Maintainers can also dispatch it after reviewing a completed build.
 # Never check out PR code, restore its caches, or execute downloaded artifacts.
 on:
   workflow_dispatch:
@@ -12,16 +13,21 @@ on:
 
 permissions: {}
 
+concurrency:
+  group: publish-bundle-${{ github.ref }}-${{ inputs.run_id }}
+  cancel-in-progress: true
+
 jobs:
   publish:
+    name: Publish rebuilt bundles
     if: github.ref == 'refs/heads/main'
     environment: bundle-publish
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
-      actions: read
+      actions: read # Verify the build run and download its artifact.
       contents: read
-      pull-requests: read
+      pull-requests: read # Check the current PR before preparing a commit.
     steps:
       - name: Validate the build request
         id: request
@@ -35,9 +41,15 @@ jobs:
                 String(Number(runId)) !== runId) {
               throw new Error('Enter a valid build run ID.');
             }
-            const { data: run } = await github.rest.actions.getWorkflowRun({
-              ...context.repo, run_id: Number(runId),
-            });
+            // Use GitHub's sender identity, never an input, to identify manual requests.
+            const automatic = context.payload.sender?.type !== 'User';
+            const request = { ...context.repo, run_id: Number(runId) };
+            let { data: run } = await github.rest.actions.getWorkflowRun(request);
+            // The dispatch job can still be finishing when this workflow starts.
+            for (let i = 0; automatic && run.status === 'in_progress' && i < 12; i++) {
+              await new Promise(resolve => setTimeout(resolve, 5000));
+              ({ data: run } = await github.rest.actions.getWorkflowRun(request));
+            }
             const repository = `${context.repo.owner}/${context.repo.repo}`;
             const path = '.github/workflows/rebuild-bundle.yml';
             if (run.event !== 'pull_request' || run.status !== 'completed' || run.conclusion !== 'success' ||
@@ -71,11 +83,37 @@ jobs:
               core.info('The PR changed or is no longer eligible for a bundle rebuild.');
               return;
             }
+            if (automatic) {
+              if (pr.user?.login !== 'renovate[bot]' || pr.base.ref !== 'main' ||
+                  !pr.head.ref.startsWith('renovate/')) {
+                core.info('Only Renovate PRs targeting main qualify for automatic publishing.');
+                return;
+              }
+              // A collaborator may have pushed to a branch originally opened by Renovate.
+              const { data: head } = await github.rest.repos.getCommit({
+                ...context.repo, ref: run.head_sha,
+              });
+              if (head.author?.login !== 'renovate[bot]' || !head.commit.verification?.verified) {
+                core.info('Automatic publishing requires a verified Renovate commit.');
+                return;
+              }
+            }
+            // Retrying only request-publish increments run_attempt without
+            // uploading a new artifact. Use the attempt that built the files.
+            const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
+              ...request, filter: 'all', per_page: 100,
+            });
+            const build = jobs
+              .filter(job => job.name === 'rebuild bundle' && job.run_attempt <= run.run_attempt)
+              .sort((a, b) => b.run_attempt - a.run_attempt)[0];
+            if (build?.conclusion !== 'success') {
+              throw new Error('The latest bundle build job must have succeeded.');
+            }
             core.setOutput('pr-number', pr.number);
             core.setOutput('branch', pr.head.ref);
             core.setOutput('head-sha', run.head_sha);
             core.setOutput('run-id', run.id);
-            core.setOutput('run-attempt', run.run_attempt);
+            core.setOutput('run-attempt', build.run_attempt);
             core.setOutput('ready', 'true');
 
       - name: Download bundles from this build attempt
@@ -110,6 +148,7 @@ jobs:
             });
             if (pr.state !== 'open' || pr.head.sha !== expected.head.sha ||
                 pr.head.ref !== expected.head.ref || pr.head.repo?.full_name !== repository ||
+                (context.payload.sender?.type !== 'User' && pr.base.ref !== 'main') ||
                 !pr.labels.some(label => label.name === 'needs-bundle-rebuild')) {
               core.info('The PR changed or no longer qualifies for a bundle rebuild; skip this result.');
               return;
@@ -163,7 +202,7 @@ jobs:
             }
 
             fs.writeFileSync(path.join(process.env.RUNNER_TEMP, 'bundle-commit.json'), JSON.stringify({
-              branch: { repositoryNameWithOwner: repository, refName: `refs/heads/${expected.head.ref}` },
+              branch: { repositoryNameWithOwner: repository, branchName: expected.head.ref },
               expectedHeadOid: expected.head.sha,
               message: { headline: 'chore: rebuild action bundle for dependency update' },
               fileChanges: { additions },
@@ -176,8 +215,8 @@ jobs:
         if: steps.prepare.outputs.changed == 'true'
         id: app-token
         with:
-          client-id: ${{ vars.SETUP_VP_BUNDLE_APP_CLIENT_ID }}
-          private-key: ${{ secrets.SETUP_VP_BUNDLE_APP_PRIVATE_KEY }}
+          client-id: ${{ secrets.APP_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
           repositories: ${{ github.event.repository.name }}
           permission-contents: write
 

@@ -73,14 +73,16 @@ The temporary result is cleared before each installer attempt and removed after 
 
 ## Protected Workflow Credentials
 
-Create two [GitHub Actions environments](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments) before enabling the credentialed workflows below. In each environment, allow deployments only from the `main` branch. Use required reviewers and prevent self-review to require a separate approval for credential access.
+Create two [GitHub Actions environments](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments) before enabling the credentialed workflows below. In each environment, allow deployments only from the `main` branch. Use required reviewers and prevent self-review for `gitlab-e2e`. If you require reviewers for `bundle-publish`, each automatic Renovate request waits for approval.
 
-| Environment      | Configuration                                                                                                                                                                                       |
-| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `gitlab-e2e`     | Set the environment secret `SETUP_VP_GITLAB_TRIGGER_TOKEN` to a dedicated GitLab test project trigger token.                                                                                        |
-| `bundle-publish` | Set the environment variable `SETUP_VP_BUNDLE_APP_CLIENT_ID` and the environment secret `SETUP_VP_BUNDLE_APP_PRIVATE_KEY`. Use a dedicated App with `contents: write` installed only on `setup-vp`. |
+| Environment      | Configuration                                                                                                                                           |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `gitlab-e2e`     | Set the environment secret `SETUP_VP_GITLAB_TRIGGER_TOKEN` to a dedicated GitLab test project trigger token.                                            |
+| `bundle-publish` | Give `setup-vp` access to the organization secrets `APP_ID` and `APP_PRIVATE_KEY`. The organization's GitHub App needs `contents: write` on `setup-vp`. |
 
-Keep these credentials at environment scope. During migration, remove the old repository secret `GITLAB_TRIGGER_TOKEN` and remove this repository's access to the old organization secret `APP_PRIVATE_KEY`. Rotate credentials that previously had broader access.
+Keep the GitLab token in the `gitlab-e2e` environment and remove the old repository secret `GITLAB_TRIGGER_TOKEN` after migration.
+
+The `bundle-publish` environment restricts where the publisher job can run. Other workflows in the repository can still reference organization secrets. Only the publisher should use the App credentials. It requests a token limited to `contents: write` on this repository.
 
 ## GitLab End-to-End Tests
 
@@ -112,17 +114,21 @@ Pushes, merge queue commits, merges, and release tags do not automatically start
 
 ## Dependency Updates
 
-For same-repository PRs with the `needs-bundle-rebuild` label, [the build workflow](.github/workflows/rebuild-bundle.yml) builds the exact PR commit with read-only access. After a successful build, a maintainer reviews its commit and dispatches [the publisher](.github/workflows/publish-bundle.yml) on `main` with that build's run ID:
+Adding `needs-bundle-rebuild` to a same-repository PR starts [the build workflow](.github/workflows/rebuild-bundle.yml). The build job checks out the exact PR commit with read-only access. It runs again when the branch changes.
+
+For Renovate PRs targeting `main`, a separate job dispatches [the publisher](.github/workflows/publish-bundle.yml) on `main` after the build succeeds. It sends only the build run ID. The publisher checks that `renovate[bot]` opened the PR from a `renovate/` branch and authored the current, verified head commit. It commits changed bundles through the [organization's GitHub App](#protected-workflow-credentials). The App's push starts the PR checks without requesting another publication.
+
+[`gitIgnoredAuthors`](.github/renovate.json) lists only the Git email of `voidzero-guard[bot]`. This lets Renovate rebase a PR after the App commits the bundles. A human commit still stops automatic rebases.
+
+For other same-repository PRs or a manual retry, review the commit and dispatch the publisher with the successful **Rebuild action bundle** run ID from its Actions URL. Replace `123456789` in this command with that ID.
 
 ```bash
 gh workflow run publish-bundle.yml --ref main -f run_id=123456789
 ```
 
-Replace `123456789` with the completed **Rebuild action bundle** run ID from its Actions URL. Publishing is manual; the label only starts the unprivileged build.
-
 The publisher reads the build record from GitHub and verifies its workflow, repository, and current PR head. It validates the four bundle files before creating a repository-scoped GitHub App token. It never executes PR code or downloaded bundles. It skips stale PR heads and unchanged bundles; the commit fails if the branch head changes after validation.
 
-The PR's `rebuild-bundle.yml` must match the default branch before the publisher accepts the build. After changes to that workflow reach the default branch, update existing dependency branches and rerun the build before dispatching the publisher.
+The PR's `rebuild-bundle.yml` must match the default branch. After a change to that workflow, ask Renovate to rebase existing dependency PRs. Rebuild if the artifact has expired after one day.
 
 Renovate opens a PR when SocketDev publishes a new `sfw-free` release. The custom manager in [`.github/renovate.json`](.github/renovate.json) updates the shared `SFW_VERSION` pin in `src/ci/install-sfw.ts` for all integrations. Add the matching SHA-256 digests from the upstream release assets to `src/ci/sfw-release-digests.ts` in that PR. Remove the entry for the previous release.
 
