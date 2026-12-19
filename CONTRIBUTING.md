@@ -118,6 +118,8 @@ Adding `needs-bundle-rebuild` to a same-repository PR starts [the build workflow
 
 For Renovate PRs targeting `main`, a separate job dispatches [the publisher](.github/workflows/publish-bundle.yml) on `main` after the build succeeds. It sends only the build run ID. The publisher checks that `renovate[bot]` opened the PR from a `renovate/` branch and authored the current, verified head commit. It commits changed bundles through the [organization's GitHub App](#protected-workflow-credentials). The App's push starts the PR checks without requesting another publication.
 
+[`gitIgnoredAuthors`](.github/renovate.json) lists only the Git email of `voidzero-guard[bot]`. This lets Renovate rebase a PR after the App commits the bundles. A human commit still stops automatic rebases.
+
 For other same-repository PRs or a manual retry, review the commit and dispatch the publisher with the successful **Rebuild action bundle** run ID from its Actions URL. Replace `123456789` in this command with that ID.
 
 ```bash

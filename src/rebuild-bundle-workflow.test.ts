@@ -16,6 +16,7 @@ import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
+import renovate from "../.github/renovate.json" with { type: "json" };
 
 interface Step {
   id?: string;
@@ -133,6 +134,12 @@ function fixture() {
     input: () => commitInput.parse(JSON.parse(readFileSync(inputPath, "utf8"))),
   };
 }
+
+it("ignores only the bundle publisher when Renovate checks for branch edits", () => {
+  expect(renovate.gitIgnoredAuthors).toEqual([
+    "278573678+voidzero-guard[bot]@users.noreply.github.com",
+  ]);
+});
 
 describe("bundle rebuild credential isolation", () => {
   it("runs PR builds without secrets or persisted credentials at the event SHA", () => {
