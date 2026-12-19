@@ -13,11 +13,13 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { setupSfw, SFW_VERSION } from "./install-sfw.js";
 import { commandPath } from "./process.js";
 import type { InstallCommand } from "./types.js";
 
+vi.mock("node:timers/promises", () => ({ setTimeout: vi.fn().mockResolvedValue(undefined) }));
 vi.mock("./process.js", () => ({ commandPath: vi.fn() }));
 vi.mock("./sfw-release-digests.js", () => ({
   getSfwAssetDigest: () => createHash("sha256").update("binary").digest("hex"),
@@ -163,6 +165,18 @@ describe("portable sfw cache", () => {
     expect(readFileSync(command.executable, "utf8")).toBe("binary");
     expect(logWarning).toHaveBeenCalledWith(expect.stringContaining("cache path contains a link"));
     expect(readdirSync(target)).toEqual([]);
+  });
+
+  it("warns about a digest mismatch before a successful retry", async () => {
+    const { download, logWarning, setup } = createCacheFixture();
+    download.mockImplementationOnce(async (_url, file) => writeFileSync(file, "corrupt"));
+
+    const command = await setup();
+
+    expect(logWarning).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("SHA-256 mismatch"));
+    expect(logWarning).toHaveBeenCalledBefore(vi.mocked(sleep));
+    expect(download).toHaveBeenCalledTimes(2);
+    expect(readFileSync(command.executable, "utf8")).toBe("binary");
   });
 
   it("rejects downloads that do not match the release digest", async () => {

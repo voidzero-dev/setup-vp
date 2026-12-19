@@ -2,7 +2,7 @@ import { restoreCache, saveCache } from "@actions/cache";
 import { addPath, setFailed } from "@actions/core";
 import { exec } from "@actions/exec";
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { hash } from "node:crypto";
 import {
   copyFileSync,
   existsSync,
@@ -40,10 +40,11 @@ vi.mock(import("@actions/exec"), async (importOriginal) => ({
 }));
 
 const fixtureScript = '#!/bin/sh\nprintf "%s\\n" "$0" "$@" > "$SETUP_VP_EXECUTION_MARKER"\n';
+let fixtureDigest: string | undefined;
 vi.mock("./ci/sfw-release-digests.js", () => ({
   getSfwAssetDigest: () => {
-    const binary = isWindows() ? readFileSync(process.execPath) : fixtureScript;
-    return createHash("sha256").update(binary).digest("hex");
+    fixtureDigest ??= hash("sha256", isWindows() ? readFileSync(process.execPath) : fixtureScript);
+    return fixtureDigest;
   },
 }));
 
@@ -74,6 +75,51 @@ function writeExecutable(file: string): void {
   }
 }
 
+const sources = ["existing", "download", "cache"] as const;
+type SfwSource = (typeof sources)[number];
+
+async function setupPortableFixture(inputs: Inputs, source: SfwSource): Promise<InstallCommand> {
+  const download = vi.fn(async (_url: string, file: string) => writeExecutable(file));
+  // A relative cache setting must still produce an absolute executable path.
+  const options = { sfwEnabled: true, download, cacheDirectory: "../portable cache" };
+  const env = { ...process.env };
+  if (source === "cache") {
+    await setupSfw(inputs.runInstall, { ...options, env: { ...env } });
+  }
+  const command = await setupSfw(inputs.runInstall, { ...options, env });
+  expect(download).toHaveBeenCalledTimes(source === "existing" ? 0 : 1);
+  return command;
+}
+
+async function setupGitHubFixture(
+  inputs: Inputs,
+  source: SfwSource,
+  root: string,
+  filename: string,
+): Promise<InstallCommand> {
+  const binary = path.join(root, "sfw-bin", filename);
+  if (source === "cache") {
+    writeExecutable(binary);
+    vi.mocked(restoreCache).mockResolvedValue("cached");
+  }
+  vi.mocked(exec).mockImplementation(async (_command, args, options) => {
+    expect(args?.[1]).toContain(`${isWindows() ? "-OutFile" : "-o"} '${filename}'`);
+    writeExecutable(path.join(options!.cwd!, filename));
+    return 0;
+  });
+  const command = await setupGitHubSfw(inputs);
+  const downloads = source === "download" ? 1 : 0;
+  expect(exec).toHaveBeenCalledTimes(downloads);
+  expect(saveCache).toHaveBeenCalledTimes(downloads);
+  if (source === "existing") {
+    expect(addPath).not.toHaveBeenCalled();
+  } else {
+    expect(command.executable).not.toBe(binary);
+    expect(addPath).toHaveBeenCalledExactlyOnceWith(path.dirname(command.executable));
+  }
+  return command;
+}
+
 function expectSameFile(actual: string, expected: string): void {
   const { dev, ino } = statSync(expected, { bigint: true });
   expect(statSync(actual, { bigint: true })).toMatchObject({ dev, ino });
@@ -88,7 +134,7 @@ afterEach(async () => {
 });
 
 describe.each(["portable", "GitHub Actions"] as const)("%s sfw execution", (adapter) => {
-  it.each(["existing", "download", "cache"] as const)(
+  it.each(sources)(
     "executes the selected %s binary despite workspace binaries and PATH changes",
     async (source) => {
       const { root, workspace, trustedBin, filename } = createFixture("setup-vp-sfw-execute-");
@@ -130,32 +176,10 @@ process.exit(0);`,
       try {
         process.chdir(workspace);
         vi.stubEnv("PATH", [workspace, trustedBin].join(path.delimiter));
-        let command: InstallCommand;
-        if (adapter === "portable") {
-          const download = vi.fn(async (_url: string, file: string) => writeExecutable(file));
-          // A relative cache setting must still produce an absolute executable path.
-          const options = { sfwEnabled: true, download, cacheDirectory: "../portable cache" };
-          const env = { ...process.env };
-          if (source === "cache") {
-            await setupSfw(inputs.runInstall, { ...options, env: { ...env } });
-          }
-          command = await setupSfw(inputs.runInstall, { ...options, env });
-          expect(download).toHaveBeenCalledTimes(source === "existing" ? 0 : 1);
-        } else {
-          const binary = path.join(root, "sfw-bin", filename);
-          if (source === "cache") {
-            writeExecutable(binary);
-            vi.mocked(restoreCache).mockResolvedValue("cached");
-          }
-          vi.mocked(exec).mockImplementation(async () => {
-            writeExecutable(binary);
-            return 0;
-          });
-          command = await setupGitHubSfw(inputs);
-          expect(exec).toHaveBeenCalledTimes(source === "download" ? 1 : 0);
-          expect(saveCache).toHaveBeenCalledTimes(source === "download" ? 1 : 0);
-          expect(addPath).toHaveBeenCalledTimes(source === "existing" ? 0 : 1);
-        }
+        const command =
+          adapter === "portable"
+            ? await setupPortableFixture(inputs, source)
+            : await setupGitHubFixture(inputs, source, root, filename);
 
         expect(command.sfw).toBe(true);
         expect(path.isAbsolute(command.executable)).toBe(true);

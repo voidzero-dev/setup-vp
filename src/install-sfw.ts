@@ -1,20 +1,18 @@
 import { restoreCache, saveCache } from "@actions/cache";
 import { info, warning, addPath } from "@actions/core";
 import { exec } from "@actions/exec";
-import { chmodSync, existsSync, mkdirSync } from "node:fs";
-import { join, resolve } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
-import { getSfwAssetName, isMuslLinux, SFW_RELEASE_BASE, SFW_VERSION } from "./ci/install-sfw.js";
+import { realpathSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, dirname, join } from "node:path";
+import { getSfwAssetName, isMuslLinux, prepareVerifiedSfw, SFW_VERSION } from "./ci/install-sfw.js";
 import { isWindows } from "./ci/platform.js";
 import { commandPath } from "./ci/process.js";
 import { resolveSfwEnabled } from "./ci/sfw.js";
 import type { InstallCommand } from "./ci/types.js";
 import type { Inputs } from "./types.js";
 
-export { getSfwAssetName, isMuslLinux };
+export { getSfwAssetName };
 
-const INSTALL_MAX_ROUNDS = 2;
-const INSTALL_RETRY_DELAY_MS = 2000;
 const CURL_TIMEOUT_FLAGS = "--connect-timeout 5 --max-time 60";
 const PWSH_TIMEOUT_SEC = 60;
 
@@ -41,87 +39,36 @@ export function isSfwSupported(
   }
 }
 
-function getSfwBinDir(): string {
-  const tmp = process.env.RUNNER_TEMP || process.env.TMPDIR || process.env.TEMP || "/tmp";
-  return resolve(tmp, "sfw-bin");
-}
-
-export async function installSfw(): Promise<string> {
-  const assetName = getSfwAssetName(process.platform, process.arch, isMuslLinux());
-  const url = `${SFW_RELEASE_BASE}/${assetName}`;
-  const binDir = getSfwBinDir();
-  mkdirSync(binDir, { recursive: true });
-  const binPath = join(binDir, isWindows() ? "sfw.exe" : "sfw");
-
-  // Try the GHA cache first so we don't redownload ~130 MB on every run and
-  // we get a fallback when the GitHub releases CDN flakes. Key includes the
-  // pinned version + platform + arch + libc; no restoreKeys, so we never
-  // accept a different version's binary as a fallback. All cache calls are
-  // best-effort: any failure falls through to the download path.
-  const cacheKey = `sfw-${SFW_VERSION}-${process.platform}-${process.arch}-${isMuslLinux() ? "musl" : "glibc"}`;
+export async function installSfw(musl = isMuslLinux()): Promise<string> {
+  const asset = getSfwAssetName(process.platform, process.arch, musl);
+  const name = isWindows() ? "sfw.exe" : "sfw";
+  const tempDirectory = realpathSync(process.env.RUNNER_TEMP || tmpdir());
+  const cacheDir = join(tempDirectory, "sfw-bin");
+  const cacheKey = `sfw-${SFW_VERSION}-${process.platform}-${process.arch}-${musl ? "musl" : "glibc"}`;
+  let matchedKey: string | undefined;
   try {
-    const matchedKey = await restoreCache([binDir], cacheKey);
-    if (matchedKey && existsSync(binPath)) {
-      if (!isWindows()) {
-        chmodSync(binPath, 0o755);
-      }
-      addPath(binDir);
-      info(`sfw restored from cache: ${matchedKey}`);
-      return binPath;
-    }
+    matchedKey = await restoreCache([cacheDir], cacheKey);
   } catch (error) {
-    warning(
-      `sfw cache restore failed (${error instanceof Error ? error.message : String(error)}); falling through to download.`,
-    );
+    warning(`sfw cache restore failed: ${String(error)}`);
   }
 
-  info(`Installing sfw from ${url}...`);
-
-  const maxAttempts = INSTALL_MAX_ROUNDS;
-  let failureReason = "";
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    try {
-      const exitCode = await runDownloadCommand(url, binPath);
-      if (exitCode === 0 && existsSync(binPath)) {
-        if (!isWindows()) {
-          chmodSync(binPath, 0o755);
-        }
-        addPath(binDir);
-        info(`sfw installed at ${binPath}`);
-        // Save to cache for future runs. We only reach here on a cache miss
-        // (the hit branch returns above). On a re-key collision @actions/cache
-        // throws ReserveCacheError — swallow it like any other cache failure.
-        try {
-          await saveCache([binDir], cacheKey);
-          info(`sfw cached under key: ${cacheKey}`);
-        } catch (error) {
-          warning(
-            `sfw cache save failed (${error instanceof Error ? error.message : String(error)}); continuing.`,
-          );
-        }
-        return binPath;
+  const executable = await prepareVerifiedSfw(asset, {
+    name,
+    tempDirectory,
+    cacheDirectory: cacheDir,
+    download: runDownloadCommand,
+    warn: warning,
+    uploadCache: async () => {
+      // GitHub caches are immutable, even when the restored file failed verification.
+      if (!matchedKey && (await saveCache([cacheDir], cacheKey)) !== -1) {
+        info(`sfw cached under key: ${cacheKey}`);
       }
-      failureReason = `exit code ${exitCode}`;
-    } catch (error) {
-      failureReason = error instanceof Error ? error.message : String(error);
-    }
-
-    if (attempt < maxAttempts) {
-      warning(
-        `Failed to install sfw from ${url} (${failureReason}). Retrying in ${INSTALL_RETRY_DELAY_MS}ms... (attempt ${attempt + 1}/${maxAttempts})`,
-      );
-      await sleep(INSTALL_RETRY_DELAY_MS);
-    }
-  }
-
-  throw new Error(
-    `Failed to install sfw from ${url} after ${maxAttempts} attempts: ${failureReason}`,
-  );
+    },
+  });
+  addPath(dirname(executable));
+  return executable;
 }
 
-// Returns the absolute path to a pre-existing sfw binary on PATH, or null.
-// Used to detect when the user composed `socketdev/action@<sha>` (or
-// installed sfw via some other means) before invoking this action.
 export function findSfwOnPath(): string | null {
   return commandPath("sfw") ?? null;
 }
@@ -145,42 +92,37 @@ export async function setupSfw(inputs: Inputs): Promise<InstallCommand> {
     return { executable: "vp", sfw: false };
   }
 
-  // Prefer an externally-provided sfw — typically installed by a prior
-  // `socketdev/action@<sha>` step. That path lets users SHA-pin sfw via
-  // Renovate against the upstream action repo, which is stricter than our
-  // bundled releases/download URL.
   const existing = findSfwOnPath();
   if (existing) {
     info(`Using existing sfw on PATH: ${existing}`);
     return { executable: existing, sfw: true };
   }
 
-  if (!isSfwSupported()) {
-    const env = `process.platform=${process.platform}, process.arch=${process.arch}, musl=${isMuslLinux()}`;
+  const musl = isMuslLinux();
+  if (!isSfwSupported(process.platform, process.arch, musl)) {
+    const env = `process.platform=${process.platform}, process.arch=${process.arch}, musl=${musl}`;
     warning(
       `sfw has no published binary for this runner's platform/architecture (${env}) and none was found on PATH; falling back to plain \`vp install\`. To enable sfw here, install a working sfw binary on PATH in an earlier step (e.g. via \`socketdev/action@<sha>\` or a custom install).`,
     );
     return { executable: "vp", sfw: false };
   }
 
-  return { executable: await installSfw(), sfw: true };
+  return { executable: await installSfw(musl), sfw: true };
 }
 
-async function runDownloadCommand(url: string, outPath: string): Promise<number> {
-  const options = { ignoreReturnCode: true };
+async function runDownloadCommand(url: string, outPath: string): Promise<void> {
+  const options = { cwd: dirname(outPath) };
+  const name = basename(outPath);
   if (isWindows()) {
-    return exec(
+    await exec(
       "pwsh",
       [
         "-Command",
-        `Invoke-WebRequest -UseBasicParsing -Uri '${url}' -OutFile '${outPath}' -TimeoutSec ${PWSH_TIMEOUT_SEC}`,
+        `Invoke-WebRequest -UseBasicParsing -Uri '${url}' -OutFile '${name}' -TimeoutSec ${PWSH_TIMEOUT_SEC}`,
       ],
       options,
     );
+  } else {
+    await exec("bash", ["-c", `curl -fsSL ${CURL_TIMEOUT_FLAGS} -o '${name}' '${url}'`], options);
   }
-  return exec(
-    "bash",
-    ["-c", `set -o pipefail; curl -fsSL ${CURL_TIMEOUT_FLAGS} -o '${outPath}' '${url}'`],
-    options,
-  );
 }

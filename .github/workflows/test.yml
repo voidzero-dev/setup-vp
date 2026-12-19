@@ -1193,11 +1193,10 @@ jobs:
     # `socketdev/action@<sha>` step first, then call setup-vp with `sfw:
     # true`. setup-vp should DETECT the pre-installed sfw on PATH (via
     # findSfwOnPath()) and SKIP its bundled download. We assert that by
-    # checking $RUNNER_TEMP/sfw-bin/sfw[.exe] — the exact path
-    # installSfw() would have created — was NOT created. We also assert the
+    # checking that setup-vp created no private sfw directory. We also assert the
     # composed sfw actually BLOCKS a malicious package (lodahs), so this path
     # is proven to enforce, not just to be wired up.
-    # See README "Advanced: stricter supply chain via socketdev/action".
+    # See README "Use an existing sfw installation".
     runs-on: ubuntu-latest
     steps:
       - uses: taiki-e/checkout-action@7d1e50e93dc4fb3bba58f85018fadf77898aee8b # v1.4.2
@@ -1227,17 +1226,12 @@ jobs:
 
       - name: Verify setup-vp used the composed sfw (no bundled download)
         shell: bash
-        # Negative assertion: if setup-vp had downloaded its own sfw, it
-        # would land at $RUNNER_TEMP/sfw-bin/sfw[.exe] (per
-        # getSfwBinDir() in install-sfw.ts). On the composition path the
-        # PATH-detection branch should fire FIRST and skip the download
-        # entirely, so neither file should exist.
         run: |
-          if [ -e "$RUNNER_TEMP/sfw-bin/sfw" ] || [ -e "$RUNNER_TEMP/sfw-bin/sfw.exe" ]; then
+          if compgen -G "$RUNNER_TEMP/setup-vp-sfw-*" > /dev/null; then
             echo "::error::setup-vp downloaded its own sfw binary even though one was pre-installed via socketdev/action. The PATH-detection branch in setupSfw() regressed."
             exit 1
           fi
-          echo "OK: setup-vp used the pre-installed sfw (no bundled download at \$RUNNER_TEMP/sfw-bin/)"
+          echo "OK: setup-vp used the pre-installed sfw"
 
       - name: Verify dependency installed under composed sfw
         working-directory: ${{ runner.temp }}/test-project
