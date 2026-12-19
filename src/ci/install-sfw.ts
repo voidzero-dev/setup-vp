@@ -20,6 +20,7 @@ export const SFW_VERSION = "v1.15.4";
 const SFW_RELEASE_BASE = `https://github.com/SocketDev/sfw-free/releases/download/${SFW_VERSION}`;
 const DOWNLOAD_TIMEOUT_MS = 60_000;
 const DOWNLOAD_ATTEMPTS = 2;
+const DOWNLOAD_RETRY_DELAY_MS = 2000;
 type DownloadClient = typeof httpGet;
 
 export function isMuslLinux(): boolean {
@@ -202,6 +203,7 @@ async function downloadVerifiedBinary(
   asset: SfwAsset,
   executable: string,
   digest: string,
+  warn: LogFn,
 ): Promise<void> {
   const url = `${SFW_RELEASE_BASE}/${asset}`;
   for (let attempt = 1; attempt <= DOWNLOAD_ATTEMPTS; attempt += 1) {
@@ -217,7 +219,10 @@ async function downloadVerifiedBinary(
       if (attempt === DOWNLOAD_ATTEMPTS) {
         throw error;
       }
-      await sleep(2000);
+      warn(
+        `setup-vp: failed to download sfw: ${String(error)}. Retrying in ${DOWNLOAD_RETRY_DELAY_MS}ms...`,
+      );
+      await sleep(DOWNLOAD_RETRY_DELAY_MS);
     }
   }
 }
@@ -279,7 +284,7 @@ export async function prepareVerifiedSfw(
   try {
     const cacheHit = cachedFile && (await restoreCachedBinary(cachedFile, sfwBin, digest, warn));
     if (!cacheHit) {
-      await downloadVerifiedBinary(download, asset, sfwBin, digest);
+      await downloadVerifiedBinary(download, asset, sfwBin, digest, warn);
     }
     // Older releases execute the cached file directly. Preserve its execute bits when copying.
     await chmod(sfwBin, 0o755);

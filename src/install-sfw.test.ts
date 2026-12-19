@@ -302,6 +302,7 @@ describe("installSfw", () => {
   it("retries a digest mismatch and never exposes or caches an unverified download", async () => {
     mockDownload("corrupt");
     await expect(setupSfw(makeInputs())).rejects.toThrow("SHA-256 mismatch");
+    expect(warning).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("SHA-256 mismatch"));
     expect(exec).toHaveBeenCalledTimes(2);
     expect(addPath).not.toHaveBeenCalled();
     expect(saveCache).not.toHaveBeenCalled();
