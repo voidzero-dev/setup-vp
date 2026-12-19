@@ -3,8 +3,8 @@ run-name: "Rebuild PR #${{ github.event.pull_request.number }} at ${{ github.eve
 
 # The `needs-bundle-rebuild` label (Renovate adds it for bumps to deps compiled
 # into dist/, or to the vite-plus bundler) triggers a read-only build.
-# A maintainer dispatches publish-bundle.yml on main to commit a reviewed build.
-# `synchronize` retries after rebases; publishing stops when dist/ is unchanged.
+# A separate job requests publication on main for Renovate updates.
+# `synchronize` retries after rebases.
 # The publisher verifies this workflow's Git blob before trusting its run name.
 on:
   pull_request:
@@ -61,3 +61,30 @@ jobs:
             dist/circleci/index.mjs
           if-no-files-found: error
           retention-days: 1
+
+  request-publish:
+    name: Request bundle publication
+    needs: rebuild
+    # A maintainer can add the label. Only Renovate pushes should request
+    # another publish, so the App's bundle commit cannot start a loop.
+    if: >-
+      github.event.pull_request.user.login == 'renovate[bot]' &&
+      github.event.pull_request.base.ref == 'main' &&
+      startsWith(github.event.pull_request.head.ref, 'renovate/') &&
+      (github.event.action == 'labeled' || github.event.sender.login == github.event.pull_request.user.login)
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      actions: write # Dispatch publish-bundle.yml on main.
+    steps:
+      # This runner never checks out PR code or downloads build artifacts.
+      - name: Request bundle publication on main
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            await github.rest.actions.createWorkflowDispatch({
+              ...context.repo,
+              workflow_id: 'publish-bundle.yml',
+              ref: 'main',
+              inputs: { run_id: String(context.runId) },
+            });

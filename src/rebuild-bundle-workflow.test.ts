@@ -16,6 +16,7 @@ import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
+import renovate from "../.github/renovate.json" with { type: "json" };
 
 interface Step {
   id?: string;
@@ -26,7 +27,7 @@ interface Step {
 }
 
 const commitInput = z.strictObject({
-  branch: z.strictObject({ repositoryNameWithOwner: z.string(), refName: z.string() }),
+  branch: z.strictObject({ repositoryNameWithOwner: z.string(), branchName: z.string() }),
   expectedHeadOid: z.string(),
   message: z.strictObject({ headline: z.string() }),
   fileChanges: z.strictObject({
@@ -74,11 +75,13 @@ function fixture() {
   const pr = {
     number: 123,
     state: "open",
+    base: { ref: "main" },
     head: { sha: headSha, ref: "renovate/dependencies", repo: { full_name: "upstream/setup-vp" } },
     labels: [{ name: "needs-bundle-rebuild" }],
   };
   const context = {
     repo: { owner: "upstream", repo: "setup-vp" },
+    payload: { sender: { type: "Bot" } },
   };
   const request = { headSha, branch: pr.head.ref };
   const tree = {
@@ -132,6 +135,12 @@ function fixture() {
   };
 }
 
+it("ignores only the bundle publisher when Renovate checks for branch edits", () => {
+  expect(renovate.gitIgnoredAuthors).toEqual([
+    "278573678+voidzero-guard[bot]@users.noreply.github.com",
+  ]);
+});
+
 describe("bundle rebuild credential isolation", () => {
   it("runs PR builds without secrets or persisted credentials at the event SHA", () => {
     expect(workflow.on).toEqual({ pull_request: { types: ["labeled", "synchronize"] } });
@@ -157,7 +166,36 @@ describe("bundle rebuild credential isolation", () => {
     expect(upload.with!["if-no-files-found"]).toBe("error");
   });
 
-  it("creates a contents-only App token after validation in a default-branch workflow", () => {
+  it("dispatches the main publisher from an isolated job after a successful Renovate build", async () => {
+    const job = workflow.jobs["request-publish"];
+    expect(job.needs).toBe("rebuild");
+    expect(job.if).toContain("github.event.pull_request.user.login == 'renovate[bot]'");
+    expect(job.if).toContain("github.event.pull_request.base.ref == 'main'");
+    expect(job.if).toContain("startsWith(github.event.pull_request.head.ref, 'renovate/')");
+    expect(job.if).toContain(
+      "github.event.action == 'labeled' || github.event.sender.login == github.event.pull_request.user.login",
+    );
+    expect(job.permissions).toEqual({ actions: "write" });
+    expect(job.environment).toBeUndefined();
+    expect(JSON.stringify(job)).not.toContain("secrets.");
+    expect(job.steps).toHaveLength(1);
+    const [dispatch] = job.steps;
+    expect(dispatch.uses).toMatch(/^actions\/github-script@[a-f0-9]{40}$/);
+    const createWorkflowDispatch = vi.fn();
+    const context = { repo: { owner: "upstream", repo: "setup-vp" }, runId: 42 };
+    await runInNewContext(`(async () => { ${dispatch.with.script} })()`, {
+      context,
+      github: { rest: { actions: { createWorkflowDispatch } } },
+    });
+    expect(createWorkflowDispatch).toHaveBeenCalledExactlyOnceWith({
+      ...context.repo,
+      workflow_id: "publish-bundle.yml",
+      ref: "main",
+      inputs: { run_id: "42" },
+    });
+  });
+
+  it("limits the organization App token to this repository after validation on main", () => {
     expect(Object.keys(publisher.on)).toEqual(["workflow_dispatch"]);
     expect(publisher.on.workflow_dispatch.inputs.run_id).toEqual({
       description: "Successful Rebuild action bundle run ID to publish.",
@@ -188,8 +226,8 @@ describe("bundle rebuild credential isolation", () => {
     });
     expect(buildSteps.at(-1)!.with!.name).toBe("rebuilt-bundles-${{ github.run_attempt }}");
     expect(commitSteps[3].with).toEqual({
-      "client-id": "${{ vars.SETUP_VP_BUNDLE_APP_CLIENT_ID }}",
-      "private-key": "${{ secrets.SETUP_VP_BUNDLE_APP_PRIVATE_KEY }}",
+      "client-id": "${{ secrets.APP_ID }}",
+      "private-key": "${{ secrets.APP_PRIVATE_KEY }}",
       repositories: "${{ github.event.repository.name }}",
       "permission-contents": "write",
     });
@@ -213,7 +251,7 @@ describe("bundle artifact validation and commit", () => {
     expect(input).toEqual({
       branch: {
         repositoryNameWithOwner: "upstream/setup-vp",
-        refName: "refs/heads/renovate/dependencies",
+        branchName: "renovate/dependencies",
       },
       expectedHeadOid: headSha,
       message: { headline: "chore: rebuild action bundle for dependency update" },
@@ -263,7 +301,7 @@ describe("bundle artifact validation and commit", () => {
     ]);
   });
 
-  it.each(["sha", "branch", "repository", "closed", "label"])(
+  it.each(["sha", "branch", "base", "repository", "closed", "label"])(
     "skips a PR after its %s changes",
     async (change) => {
       const f = fixture();
@@ -272,6 +310,9 @@ describe("bundle artifact validation and commit", () => {
       }
       if (change === "branch") {
         f.pr.head.ref = "other-branch";
+      }
+      if (change === "base") {
+        f.pr.base.ref = "release";
       }
       if (change === "repository") {
         f.pr.head.repo.full_name = "fork/setup-vp";
@@ -350,7 +391,7 @@ describe("bundle artifact validation and commit", () => {
     const content = "`${process.env.APP_TOKEN}`\n$(echo injected)\n\u0000\u00e9";
     writeFileSync(join(f.root, "index.mjs"), content);
     await f.prepare();
-    expect(f.input().branch.refName).toBe(`refs/heads/${branch}`);
+    expect(f.input().branch.branchName).toBe(branch);
     expect(Buffer.from(f.input().fileChanges.additions[0].contents, "base64").toString()).toBe(
       content,
     );
