@@ -305,7 +305,7 @@ Write-Output 'finished'
         ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script],
         {
           encoding: "utf8",
-          timeout: 30_000,
+          timeout: 10_000,
           env: {
             ...process.env,
             TMP: root,
@@ -322,7 +322,6 @@ Write-Output 'finished'
       expectRepeatedSetup(result.stdout, sfw, process.version);
       expect(existsSync(cache)).toBe(true);
     },
-    35_000,
   );
 
   it("passes identical literal string inputs through job variables on both platforms", () => {
