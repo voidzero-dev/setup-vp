@@ -9,8 +9,22 @@ export function readNpmrc(file: string): string {
   return readFileIfExists(file) ?? "";
 }
 
-export function registryConfigLines(content: string, registryUrl: string, scopePrefix: string) {
-  const registryKey = `${scopePrefix}registry`;
+export function parseRegistryUrl(input: string): URL {
+  try {
+    return new URL(input);
+  } catch {
+    throw new Error(`Invalid registry-url: "${input}". Must be a valid URL.`);
+  }
+}
+
+export function registryConfigLines(content: string, url: URL, scope?: string) {
+  let registryKey = "registry";
+  if (scope) {
+    const name = scope.startsWith("@") ? scope : `@${scope}`;
+    registryKey = `${name.toLowerCase()}:registry`;
+  }
+
+  const registryUrl = url.href.endsWith("/") ? url.href : `${url.href}/`;
   const authUrl = registryUrl.replace(URL_PROTOCOL_RE, "");
   const existing = content ? content.split(LINE_BREAK_RE) : [];
   const lines = existing.filter((line) => {

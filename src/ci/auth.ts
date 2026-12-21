@@ -1,7 +1,7 @@
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { analyzeProjectNpmrc, readNpmrc, registryConfigLines } from "./npmrc.js";
+import { analyzeProjectNpmrc, parseRegistryUrl, readNpmrc, registryConfigLines } from "./npmrc.js";
 import type { ExportVariable, RuntimeEnv } from "./types.js";
 
 const RESERVED_ENV_NAME_RE = /^(?:PATH|HOME|USERPROFILE|TMPDIR|CI)$/i;
@@ -60,21 +60,8 @@ export function configureAuth(
     return;
   }
 
-  let url: URL;
-  try {
-    url = new URL(registryUrlInput);
-  } catch {
-    throw new Error(`Invalid registry-url: "${registryUrlInput}". Must be a valid URL.`);
-  }
-
-  const registryUrl = url.href.endsWith("/") ? url.href : `${url.href}/`;
-  let scopePrefix = "";
-  if (scopeInput) {
-    const scope = scopeInput.startsWith("@") ? scopeInput : `@${scopeInput}`;
-    scopePrefix = `${scope.toLowerCase()}:`;
-  }
-
-  const lines = registryConfigLines(readUserConfig(targetEnv), registryUrl, scopePrefix);
+  const url = parseRegistryUrl(registryUrlInput);
+  const lines = registryConfigLines(readUserConfig(targetEnv), url, scopeInput);
   const npmrc = writeUserConfig(lines.filter(Boolean).join("\n") + "\n", targetEnv, exportVariable);
   targetEnv.NODE_AUTH_TOKEN = targetEnv.NODE_AUTH_TOKEN || "XXXXX-XXXXX-XXXXX-XXXXX";
 

@@ -3,7 +3,12 @@ import { writeFileSync } from "node:fs";
 import { EOL } from "node:os";
 import { join, resolve } from "node:path";
 import { debug, exportVariable, info } from "@actions/core";
-import { analyzeProjectNpmrc, readNpmrc, registryConfigLines } from "./ci/npmrc.js";
+import {
+  analyzeProjectNpmrc,
+  parseRegistryUrl,
+  readNpmrc,
+  registryConfigLines,
+} from "./ci/npmrc.js";
 
 function getRunnerNpmrcPath(): string {
   return resolve(process.env.RUNNER_TEMP || process.cwd(), ".npmrc");
@@ -14,34 +19,16 @@ function getRunnerNpmrcPath(): string {
  * Ported from actions/setup-node's authutil.ts.
  */
 export function configAuthentication(registryUrl: string, scope?: string): void {
-  let url: URL;
-  try {
-    url = new URL(registryUrl);
-  } catch {
-    throw new Error(`Invalid registry-url: "${registryUrl}". Must be a valid URL.`);
-  }
-
-  const normalizedUrl = url.href.endsWith("/") ? url.href : url.href + "/";
-  writeRegistryToFile(normalizedUrl, getRunnerNpmrcPath(), scope);
-}
-
-function writeRegistryToFile(registryUrl: string, fileLocation: string, scope?: string): void {
+  const url = parseRegistryUrl(registryUrl);
+  const fileLocation = getRunnerNpmrcPath();
   // Auto-detect scope for GitHub Packages registry using exact host match
-  if (!scope) {
-    const url = new URL(registryUrl);
-    if (url.hostname === "npm.pkg.github.com") {
-      scope = process.env.GITHUB_REPOSITORY_OWNER;
-    }
-  }
-
-  let scopePrefix = "";
-  if (scope) {
-    scopePrefix = (scope.startsWith("@") ? scope : "@" + scope).toLowerCase() + ":";
+  if (!scope && url.hostname === "npm.pkg.github.com") {
+    scope = process.env.GITHUB_REPOSITORY_OWNER;
   }
 
   debug(`Setting auth in ${fileLocation}`);
 
-  const lines = registryConfigLines(readNpmrc(fileLocation), registryUrl, scopePrefix);
+  const lines = registryConfigLines(readNpmrc(fileLocation), url, scope);
   writeFileSync(fileLocation, lines.join(EOL));
 
   exportVariable("NPM_CONFIG_USERCONFIG", fileLocation);
