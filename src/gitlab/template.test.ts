@@ -317,6 +317,7 @@ Write-Output 'finished'
           },
         },
       );
+      expect(result.error).toBeUndefined();
       expect(result.status, result.stderr).toBe(0);
       expectRepeatedSetup(result.stdout, sfw, process.version);
       expect(existsSync(cache)).toBe(true);

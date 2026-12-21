@@ -17,9 +17,10 @@ import type { ExportVariable, InstallCommand, LogFn, RunInstallEntry } from "./t
 // All integrations use this version pin. Renovate updates it through
 // .github/renovate.json so reruns of the same commit download the same release.
 export const SFW_VERSION = "v1.15.4";
-export const SFW_RELEASE_BASE = `https://github.com/SocketDev/sfw-free/releases/download/${SFW_VERSION}`;
+const SFW_RELEASE_BASE = `https://github.com/SocketDev/sfw-free/releases/download/${SFW_VERSION}`;
 const DOWNLOAD_TIMEOUT_MS = 60_000;
 const DOWNLOAD_ATTEMPTS = 2;
+const DOWNLOAD_RETRY_DELAY_MS = 2000;
 type DownloadClient = typeof httpGet;
 
 export function isMuslLinux(): boolean {
@@ -202,6 +203,7 @@ async function downloadVerifiedBinary(
   asset: SfwAsset,
   executable: string,
   digest: string,
+  warn: LogFn,
 ): Promise<void> {
   const url = `${SFW_RELEASE_BASE}/${asset}`;
   for (let attempt = 1; attempt <= DOWNLOAD_ATTEMPTS; attempt += 1) {
@@ -217,7 +219,10 @@ async function downloadVerifiedBinary(
       if (attempt === DOWNLOAD_ATTEMPTS) {
         throw error;
       }
-      await sleep(2000);
+      warn(
+        `setup-vp: failed to download sfw: ${String(error)}. Retrying in ${DOWNLOAD_RETRY_DELAY_MS}ms...`,
+      );
+      await sleep(DOWNLOAD_RETRY_DELAY_MS);
     }
   }
 }
@@ -255,22 +260,23 @@ async function saveCachedBinary(executable: string, cachedFile: string): Promise
   }
 }
 
-async function prepareVerifiedSfw(
+export async function prepareVerifiedSfw(
   asset: SfwAsset,
   options: {
     name: string;
     cacheDirectory?: string;
+    uploadCache?: () => Promise<void>;
     tempDirectory: string;
     download: typeof downloadFile;
     warn: LogFn;
   },
 ): Promise<string> {
   const { name, cacheDirectory, tempDirectory, download, warn } = options;
+  const cachedFile = cacheDirectory && path.join(cacheDirectory, name);
   const digest = getSfwAssetDigest(SFW_VERSION, asset);
   if (!digest) {
     throw new Error(`Missing SHA-256 digest for sfw ${SFW_VERSION} ${asset}`);
   }
-  const cachedFile = cacheDirectory && path.resolve(cacheDirectory, SFW_VERSION, asset, name);
   // Execute only a verified copy in private staging. The cache can live in the checkout.
   const sfwDir = await mkdtemp(path.resolve(tempDirectory, "setup-vp-sfw-"));
   const sfwBin = path.join(sfwDir, name);
@@ -278,14 +284,17 @@ async function prepareVerifiedSfw(
   try {
     const cacheHit = cachedFile && (await restoreCachedBinary(cachedFile, sfwBin, digest, warn));
     if (!cacheHit) {
-      await downloadVerifiedBinary(download, asset, sfwBin, digest);
+      await downloadVerifiedBinary(download, asset, sfwBin, digest, warn);
     }
     // Older releases execute the cached file directly. Preserve its execute bits when copying.
     await chmod(sfwBin, 0o755);
     if (cachedFile && !cacheHit) {
-      await saveCachedBinary(sfwBin, cachedFile).catch((error: unknown) => {
+      try {
+        await saveCachedBinary(sfwBin, cachedFile);
+        await options.uploadCache?.();
+      } catch (error) {
         warn(`setup-vp: could not save verified sfw ${SFW_VERSION}: ${String(error)}`);
-      });
+      }
     }
     return sfwBin;
   } catch (error) {
@@ -345,9 +354,11 @@ export async function setupSfw(
   }
 
   const windows = isWindows(platform);
+  const name = windows ? "sfw.exe" : "sfw";
+  const cacheDirectory = options.cacheDirectory || env.SETUP_VP_SFW_CACHE_DIR;
   const sfwBin = await prepareVerifiedSfw(asset, {
-    name: windows ? "sfw.exe" : "sfw",
-    cacheDirectory: options.cacheDirectory || env.SETUP_VP_SFW_CACHE_DIR,
+    name,
+    cacheDirectory: cacheDirectory && path.resolve(cacheDirectory, SFW_VERSION, asset),
     tempDirectory: options.tempDirectory || tmpdir(),
     download: options.download ?? downloadFile,
     warn,

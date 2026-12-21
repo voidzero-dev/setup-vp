@@ -277,9 +277,9 @@ For Vite+ preview builds (`0.0.0-commit.<40-character SHA>`), setup-vp automatic
 
 The action pins the `sfw` version it downloads so a re-run of the same commit gets the same binary.
 
-#### Advanced: stricter supply chain via `socketdev/action`
+#### Use an existing `sfw` installation
 
-The bundled download uses a pinned URL but is not itself SHA-pinned. For workflows that want the `sfw` binary itself SHA-pinned (so a compromise of the upstream release artifact cannot land silently on the next run), compose with [`socketdev/action`](https://github.com/SocketDev/action) in an earlier step. setup-vp auto-detects an existing `sfw` on `PATH` and uses it instead of downloading:
+To manage `sfw` yourself, install it in an earlier step with [`socketdev/action`](https://github.com/SocketDev/action). When setup-vp finds `sfw` on `PATH`, it uses that executable without downloading or verifying it against the bundled release:
 
 ```yaml
 steps:
@@ -294,7 +294,7 @@ steps:
       run-install: true
 ```
 
-In the action log you will see `Using existing sfw on PATH: …` when this composition is detected, vs. `Installing sfw from …` for the bundled-download path.
+The action logs `Using existing sfw on PATH: …` when it finds your installation.
 
 > [!NOTE]
 > **macOS / Windows require Vite+ v0.1.23 or newer.** Earlier `vp` releases didn't honor `HTTPS_PROXY` / `SSL_CERT_FILE`, so `sfw vp install` failed the TLS handshake on macOS / Windows (it always worked on Linux). The action's default `version: latest` satisfies this; if you pin an older `vp` and enable `sfw` on macOS / Windows, the install will fail the handshake. On a runner architecture with no published `sfw` binary (e.g. `riscv64`), the action logs a warning and falls back to plain `vp install`.
