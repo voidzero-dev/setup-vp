@@ -130,6 +130,19 @@ describe("configAuthentication", () => {
     expect(written).toContain("//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}");
   });
 
+  it("should keep tokens for paths that differ only in case", () => {
+    vi.mocked(readFileSync).mockReturnValue(
+      "//example.org/Team/npm/:_authToken=old-token\n//example.org/team/npm/:_authToken=${OTHER_TOKEN}",
+    );
+
+    configAuthentication("https://example.org/Team/npm/");
+
+    const written = vi.mocked(writeFileSync).mock.calls[0][1];
+    expect(written).not.toContain("old-token");
+    expect(written).toContain("//example.org/team/npm/:_authToken=${OTHER_TOKEN}");
+    expect(written).toContain("//example.org/Team/npm/:_authToken=${NODE_AUTH_TOKEN}");
+  });
+
   it("should handle Windows-style line endings in existing .npmrc", () => {
     vi.mocked(existsSync).mockReturnValue(true);
     vi.mocked(readFileSync).mockReturnValue("always-auth=true\r\nregistry=https://old.reg/\r\n");

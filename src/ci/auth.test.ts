@@ -80,6 +80,28 @@ describe("portable project auth", () => {
     expect(env.PNPM_CONFIG_USERCONFIG).toBe(npmrc);
   });
 
+  it("preserves registry path case and replaces only the matching auth token", () => {
+    const userConfig = path.join(tempDir(), ".npmrc");
+    writeFileSync(
+      userConfig,
+      [
+        "@Team:registry=https://old.example/",
+        "//EXAMPLE.org/Team/npm/:_authToken=old-token",
+        "//example.org/team/npm/:_authToken=${OTHER_TOKEN}",
+      ].join("\n"),
+    );
+    const npmrc = configureAuth("https://EXAMPLE.org/Team/npm", "Team", {
+      NPM_CONFIG_USERCONFIG: userConfig,
+    })!;
+    directories.push(path.dirname(npmrc));
+
+    expect(readFileSync(npmrc, "utf8").trimEnd().split("\n")).toEqual([
+      "//example.org/team/npm/:_authToken=${OTHER_TOKEN}",
+      "//example.org/Team/npm/:_authToken=${NODE_AUTH_TOKEN}",
+      "@team:registry=https://example.org/Team/npm/",
+    ]);
+  });
+
   it("does not replace explicit project auth or expand environment references in registry keys", () => {
     const project = tempDir();
     writeFileSync(

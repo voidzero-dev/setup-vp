@@ -3,24 +3,10 @@ import { writeFileSync } from "node:fs";
 import { EOL } from "node:os";
 import { join, resolve } from "node:path";
 import { debug, exportVariable, info } from "@actions/core";
-import { analyzeProjectNpmrc } from "./ci/npmrc.js";
-
-// Literal written into `.npmrc`; pnpm/npm expand it against the env at install time.
-const NODE_AUTH_TOKEN_REF = "${NODE_AUTH_TOKEN}";
-
-const URL_PROTOCOL_RE = /^\w+:/;
-const LINE_BREAK_RE = /\r?\n/;
+import { analyzeProjectNpmrc, readNpmrc, registryConfigLines } from "./ci/npmrc.js";
 
 function getRunnerNpmrcPath(): string {
   return resolve(process.env.RUNNER_TEMP || process.cwd(), ".npmrc");
-}
-
-function stripProtocol(url: string): string {
-  return url.replace(URL_PROTOCOL_RE, "");
-}
-
-function buildAuthLine(registryUrl: string): string {
-  return `${stripProtocol(registryUrl)}:_authToken=${NODE_AUTH_TOKEN_REF}`;
 }
 
 /**
@@ -55,25 +41,7 @@ function writeRegistryToFile(registryUrl: string, fileLocation: string, scope?: 
 
   debug(`Setting auth in ${fileLocation}`);
 
-  const authPrefix = stripProtocol(registryUrl).toLowerCase();
-
-  const lines: Array<string> = [];
-  const existing = readFileIfExists(fileLocation);
-  if (existing !== undefined) {
-    for (const line of existing.split(LINE_BREAK_RE)) {
-      const lower = line.toLowerCase();
-      if (lower.startsWith(`${scopePrefix}registry`)) {
-        continue;
-      }
-      if (lower.startsWith(authPrefix) && lower.includes("_authtoken")) {
-        continue;
-      }
-      lines.push(line);
-    }
-  }
-
-  lines.push(buildAuthLine(registryUrl), `${scopePrefix}registry=${registryUrl}`);
-
+  const lines = registryConfigLines(readNpmrc(fileLocation), registryUrl, scopePrefix);
   writeFileSync(fileLocation, lines.join(EOL));
 
   exportVariable("NPM_CONFIG_USERCONFIG", fileLocation);
