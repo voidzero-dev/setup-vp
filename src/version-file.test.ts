@@ -188,6 +188,10 @@ describe("resolveVitePlusVersionFile", () => {
       "1",
       "0.2.x",
       "1.x",
+      "x",
+      "X",
+      "x.x",
+      "X.X.X",
     ])("should reject the non-exact range spec %s", (range) => {
       mockFiles({
         "/workspace/package.json": JSON.stringify({ devDependencies: { "vite-plus": range } }),
@@ -198,12 +202,12 @@ describe("resolveVitePlusVersionFile", () => {
       );
     });
 
-    it("should accept a plain dist-tag", () => {
+    it.each(["next", "xray"])("should accept the dist-tag %s", (tag) => {
       mockFiles({
-        "/workspace/package.json": JSON.stringify({ devDependencies: { "vite-plus": "next" } }),
+        "/workspace/package.json": JSON.stringify({ devDependencies: { "vite-plus": tag } }),
       });
 
-      expect(resolveVitePlusVersionFile("package.json")).toBe("next");
+      expect(resolveVitePlusVersionFile("package.json")).toBe(tag);
     });
 
     it("should reject a non-registry alias spec (npm:)", () => {
@@ -684,15 +688,15 @@ describe("resolveVitePlusVersion (precedence)", () => {
     expect(resolveVitePlusVersion(baseInputs, "/workspace")).toBe("0.2.0");
   });
 
-  it("resolves a package.json range from the lockfile", () => {
+  it.each(["^0.2.0", "x", "X"])("resolves the package.json range %s from the lockfile", (range) => {
     mockFiles({
-      "/workspace/package.json": JSON.stringify({ devDependencies: { "vite-plus": "^0.2.0" } }),
+      "/workspace/package.json": JSON.stringify({ devDependencies: { "vite-plus": range } }),
       "/workspace/pnpm-lock.yaml": [
         "importers:",
         "  .:",
         "    devDependencies:",
         "      vite-plus:",
-        "        specifier: ^0.2.0",
+        `        specifier: ${range}`,
         "        version: 0.2.0",
         "",
       ].join("\n"),
