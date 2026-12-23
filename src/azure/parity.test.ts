@@ -87,6 +87,52 @@ describe("Azure parity", () => {
     expect(ports.run).toHaveBeenCalledWith("vp", ["env", "use", "22.15.0"], { cwd: project });
   });
 
+  it("resolves both versionFile and cacheDependencyPath from workingDirectory", async () => {
+    const { project, env, ports } = fixture();
+    const web = path.join(project, "web");
+    mkdirSync(web);
+    writeFileSync(path.join(web, "package.json"), '{"devDependencies":{"vite-plus":"^0.2.0"}}');
+    writeFileSync(
+      path.join(project, "ci-lock.json"),
+      '{"packages":{"web/node_modules/vite-plus":{"version":"0.2.5"}}}',
+    );
+
+    await runPrepare(
+      {
+        ...env,
+        SETUP_VP_VERSION_FILE: "web/package.json",
+        SETUP_VP_CACHE_DEPENDENCY_PATH: "ci-lock.json",
+      },
+      ports,
+    );
+
+    expect(ports.installVitePlus).toHaveBeenCalledWith("0.2.5", expect.any(Object));
+    expect(ports.setVariable).toHaveBeenCalledWith("SETUP_VP_RESOLVED_VERSION", "0.2.5");
+    expect(ports.logWarning).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["package-lock.json", '{"packages":{"node_modules/vite-plus":{"version":"0.2.5"}}}'],
+    ["pnpm-lock.yaml", "importers:\n  .: {dependencies: {vite-plus: 0.2.5}}\n"],
+  ])("ignores a child project's %s even when the version matches", async (file, content) => {
+    const { project, env, ports } = fixture();
+    writeFileSync(path.join(project, "package.json"), '{"dependencies":{"vite-plus":"^0.2.0"}}');
+    mkdirSync(path.join(project, "other"));
+    writeFileSync(path.join(project, "other", file), content);
+
+    await runPrepare(
+      {
+        ...env,
+        SETUP_VP_VERSION_FILE: "package.json",
+        SETUP_VP_CACHE_DEPENDENCY_PATH: `other/${file}`,
+      },
+      ports,
+    );
+
+    expect(ports.installVitePlus).toHaveBeenCalledWith("latest", expect.any(Object));
+    expect(ports.logWarning).toHaveBeenCalledOnce();
+  });
+
   it("supports explicit version files and rejects conflicting Node manager settings", async () => {
     const { project, env, ports } = fixture();
     writeFileSync(

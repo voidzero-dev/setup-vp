@@ -473,6 +473,84 @@ describe("tryResolveVitePlusVersionFromLockfile", () => {
     expect(debug).toHaveBeenCalledWith(expect.stringMatching(/bun\.lockb.*binary/s));
   });
 
+  it.each([
+    [
+      "yarn.lock",
+      [
+        '"app@workspace:packages/app":',
+        '  resolution: "app@workspace:packages/app"',
+        "  dependencies:",
+        '    vite-plus: "npm:^0.2.0"',
+        "",
+        '"vite-plus@npm:^0.2.0":',
+        "  version: 0.2.5",
+        '  resolution: "vite-plus@npm:0.2.5"',
+      ].join("\n"),
+    ],
+    [
+      "bun.lock",
+      `{
+        "workspaces": {
+          "packages/app": { "devDependencies": { "vite-plus": "^0.2.0", }, },
+        },
+        "packages": { "vite-plus": ["vite-plus@0.2.5", "", {}, "sha512-x"], },
+      }`,
+    ],
+  ])("checks the selected workspace in a shared %s", (file, content) => {
+    const lockPath = join("/repo", file);
+    vi.mocked(existsSync).mockReturnValue(true);
+    vi.mocked(readFileSync).mockReturnValue(content);
+    expect(tryResolveVitePlusVersionFromLockfile("/repo/packages/app", lockPath, "^0.2.0")).toBe(
+      "0.2.5",
+    );
+    expect(
+      tryResolveVitePlusVersionFromLockfile("/repo/packages/other", lockPath, "^0.2.0"),
+    ).toBeUndefined();
+  });
+
+  const classicFile = '"vite-plus@file:./vendor/vite-plus":\n  version "1.0.40"';
+  const classicRange = 'vite-plus@^1.0.0:\n  version "1.0.40"';
+  it.each([
+    { source: "Classic file selector", content: classicFile, expected: undefined },
+    {
+      source: "Classic file URL",
+      content: `${classicRange}\n  resolved "file:./vendor/vite-plus"`,
+      expected: undefined,
+    },
+    {
+      source: "Berry file resolution after the version",
+      content: [
+        '"vite-plus@npm:^1.0.0":',
+        "  version: 1.0.40",
+        '  resolution: "vite-plus@file:./vendor/vite-plus"',
+      ].join("\n"),
+      expected: undefined,
+    },
+    {
+      source: "local and registry entries with the same version",
+      content: `${classicFile}\n\n${classicRange}`,
+      expected: undefined,
+    },
+    {
+      source: "Classic registry URL",
+      content: `${classicRange}\n  resolved "https://registry.yarnpkg.com/vite-plus/-/vite-plus-1.0.40.tgz"`,
+      expected: "1.0.40",
+    },
+  ])("checks the Yarn source only for explicit files ($source)", ({ content, expected }) => {
+    readDirectory.mockReturnValue(["yarn.lock"]);
+    vi.mocked(readFileSync).mockReturnValue(content);
+    expect(tryResolveVitePlusVersionFromLockfile("/repo", undefined, "^1.0.0")).toBe(expected);
+    expect(tryResolveVitePlusVersionFromLockfile("/repo")).toBe("1.0.40");
+  });
+
+  it("does not use a legacy pnpm root pin for an explicit nested package", () => {
+    vi.mocked(existsSync).mockReturnValue(true);
+    vi.mocked(readFileSync).mockReturnValue("dependencies:\n  vite-plus: 0.2.5\n");
+    const lockPath = join("/repo", "pnpm-lock.yaml");
+    expect(tryResolveVitePlusVersionFromLockfile("/repo/app", lockPath, "^0.2.0")).toBeUndefined();
+    expect(tryResolveVitePlusVersionFromLockfile("/repo", lockPath, "^0.2.0")).toBe("0.2.5");
+  });
+
   it("prefers a readable text bun.lock beside a binary bun.lockb", () => {
     readDirectory.mockReturnValue(["bun.lockb", "bun.lock"]);
     vi.mocked(existsSync).mockImplementation((p) => p === join("/repo", "bun.lock"));

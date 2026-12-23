@@ -11,7 +11,7 @@ inputs:
     required: false
     default: ""
   version-file:
-    description: "Path to a file to resolve the Vite+ version from (package.json, pnpm-workspace.yaml, or .yarnrc.yml). A package.json `vite-plus` entry of `catalog:`/`catalog:<name>` is resolved through the nearest catalog source: pnpm-workspace.yaml (pnpm), .yarnrc.yml (yarn), or a root package.json `catalog`/`catalogs` (bun). Ignored when version is specified."
+    description: "Path to the file that specifies the Vite+ version (package.json, pnpm-workspace.yaml, or .yarnrc.yml). For package.json, setup-vp resolves `catalog:` entries from the nearest catalog and semver ranges from the project's lockfile. The version input takes precedence."
     required: false
   run-install:
     description: "Run `vp install` after setup. Accepts a boolean, a YAML object, or a list of objects. Only cwd and args are supported as keys."
@@ -54,7 +54,7 @@ inputs:
     required: false
     default: "false"
   cache-dependency-path:
-    description: "Path to lock file for cache key generation. Auto-detected if not specified."
+    description: "Path to the lockfile for version resolution and cache key generation. Auto-detected if not specified."
     required: false
   registry-url:
     description: "Optional registry to set up for auth. Will write .npmrc in $RUNNER_TEMP with registry and auth config, and set NPM_CONFIG_USERCONFIG to point npm at it. Auth token is read from env.NODE_AUTH_TOKEN."
