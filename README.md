@@ -129,14 +129,11 @@ steps:
 Keep a single source of truth for the Vite+ version by resolving it from the
 checked-out project instead of duplicating it in the workflow.
 
-By default (when neither `version` nor `version-file` is set), the action reads
-the `vite-plus` entry from the project's `package.json` and installs that
-version. When that entry is a semver range like `^0.2.0` (which can't be
-installed directly), it is resolved to the exact version recorded in the
-lockfile (`pnpm-lock.yaml`, `package-lock.json`, `npm-shrinkwrap.json`,
-`yarn.lock`, or `bun.lock`; the binary `bun.lockb` can't be read). It falls back
-to `latest` only when nothing pins a resolvable version. So a project that pins
-`vite-plus` needs no extra configuration:
+By default, the action reads `vite-plus` from the project's `package.json`.
+It uses an exact version or dist-tag directly. For a semver range in
+`devDependencies` or `dependencies`, it checks the project's lockfile. For
+example, if the range is `^0.2.0` and the lockfile pins `0.2.5`, the action
+installs `0.2.5`. If it cannot resolve a version, it uses `latest`.
 
 ```yaml
 steps:
@@ -146,10 +143,9 @@ steps:
       cache: true
 ```
 
-To resolve from a specific file, set `version-file` explicitly. Like the
-auto-detect default, an explicit `version-file` that can't be resolved logs a
-warning and falls back to `latest` (it does not fail the run); the warning is
-worth watching for, since it means the pinned version was not applied:
+Set `version-file` to select a specific file. An explicit `package.json` uses
+the same rules as the default. If the action cannot resolve a version, it
+warns and uses `latest`.
 
 ```yaml
 steps:
@@ -159,6 +155,18 @@ steps:
       version-file: package.json
       cache: true
 ```
+
+The action looks for a lockfile in the directory that contains `package.json`
+and then in each parent up to the workspace root. For example, with
+`version-file: packages/app/package.json`, it uses the version locked for
+`packages/app` in a shared pnpm or npm lockfile. Set `cache-dependency-path`
+to select a lockfile instead. The action resolves both relative paths from
+`working-directory`.
+
+Supported lockfiles are `pnpm-lock.yaml`, `package-lock.json`,
+`npm-shrinkwrap.json`, `yarn.lock`, and the text `bun.lock`. The action
+cannot read versions from the binary `bun.lockb`. It skips the lockfile for
+transitive dependencies and non-registry sources such as `workspace:` and `file:`.
 
 When the `package.json` entry is `catalog:` / `catalog:<name>`, it is resolved
 through the nearest catalog source (searching upward from the manifest),
@@ -201,13 +209,10 @@ covering every package manager that implements the `catalog:` protocol:
 For **npm** (no catalog feature) or any project that pins the version directly,
 just declare an exact version (`"vite-plus": "0.2.0"`) and it is used as-is.
 
-You can also point `version-file` straight at `pnpm-workspace.yaml` or
-`.yarnrc.yml` to read its default catalog entry. An explicit `version` always
-takes precedence over `version-file`. A resolved value must be an exact version
-or dist-tag: when an explicit `version-file` yields a semver range (e.g.
-`^0.2.0`) or an alias (`npm:` / `git:`), it can't be installed directly, so the
-action warns and falls back to `latest`. (Auto-detection instead resolves a
-`package.json` range through the lockfile, as described above.)
+You can also point `version-file` directly at `pnpm-workspace.yaml` or
+`.yarnrc.yml`. In that case, the default catalog entry must specify an exact
+version or dist-tag. The action skips the lockfile for these files.
+An explicit `version` always takes precedence over `version-file`.
 
 ### Advanced Run Install
 
@@ -350,7 +355,7 @@ jobs:
 | `cache-toolchain`       | Cache Vite+, managed Node.js, and the selected package manager in GitHub Actions. Requires exact versions          | No       | `false`               |
 | `cache-save`            | Save enabled dependency and toolchain caches in the post action                                                    | No       | `true`                |
 | `cache-prune`           | Remove unused packages from a pnpm store restored with a fallback key                                              | No       | `true`                |
-| `cache-dependency-path` | Path to lock file for cache key generation                                                                         | No       | Auto-detected         |
+| `cache-dependency-path` | Path to the lockfile for version resolution and cache key generation                                               | No       | Auto-detected         |
 | `registry-url`          | Optional registry to set up for auth. Sets the registry in `.npmrc` and reads auth from `NODE_AUTH_TOKEN`          | No       |                       |
 | `scope`                 | Optional scope for scoped registries. Falls back to repo owner for GitHub Packages                                 | No       |                       |
 

@@ -1,5 +1,5 @@
-import { readFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { readFileSync, realpathSync } from "node:fs";
+import { basename, dirname, join, relative } from "node:path";
 import { isValidRange } from "verkit";
 import { parse as parseYaml } from "yaml";
 import { DISPLAY_NAME, PACKAGE_NAME } from "./types.js";
@@ -38,48 +38,55 @@ interface Inputs {
 export interface VersionResolver {
   resolveVitePlusVersion: (inputs: Inputs, projectDir: string) => string;
   resolveVitePlusVersionFile: (filePath: string, baseDir?: string) => string;
-  tryResolveVitePlusVersionFile: (filePath: string, baseDir?: string) => string | undefined;
+  tryResolveVitePlusVersionFile: (
+    filePath: string,
+    baseDir?: string,
+    cacheDependencyPath?: string,
+  ) => string | undefined;
   tryResolveVitePlusVersionFromProject: (projectDir: string) => string | undefined;
 }
 
 export function createVersionResolver(context: ResolutionContext): VersionResolver {
   const { getWorkspaceDir, info, debug, warning } = context;
   const { tryResolveVitePlusVersionFromLockfile } = createLockfileResolver(context);
-  /**
-   * Resolve the Vite+ version to install, applying the full precedence:
-   *   1. explicit `version`
-   *   2. explicit `version-file` (warns and falls back to "latest" if
-   *      unresolvable; does not continue to auto-detect / lockfile)
-   *   3. auto-detect from the project's package.json (exact pin / catalog)
-   *   4. auto-detect the exact version from the lockfile (resolves a package.json
-   *      range like `^0.2.0` to what is actually locked)
-   *   5. "latest"
-   */
+
+  // An explicit version wins. Otherwise use the selected file or the project's
+  // package.json. Only package.json can fall back to a lockfile before "latest".
   function resolveVitePlusVersion(inputs: Inputs, projectDir: string): string {
-    if (inputs.version) {
-      return inputs.version;
+    const { version, versionFile, cacheDependencyPath } = inputs;
+    if (version) {
+      return version;
     }
 
-    if (inputs.versionFile) {
-      return tryResolveVitePlusVersionFile(inputs.versionFile, projectDir) ?? "latest";
-    }
-
-    const projectVersion = tryResolveVitePlusVersionFromProject(projectDir);
-    if (projectVersion !== undefined) {
-      return projectVersion;
-    }
-
-    // Consult the lockfile only when the project declares a direct vite-plus
-    // dependency the lockfile can legitimately resolve to a published version,
-    // so a transitive/other-workspace entry or a non-registry spec isn't
-    // mistaken for this project's pin.
-    if (!shouldConsultLockfile(projectDir)) {
-      return "latest";
+    if (versionFile) {
+      return (
+        tryResolveVitePlusVersionFile(versionFile, projectDir, cacheDependencyPath) ?? "latest"
+      );
     }
 
     return (
-      tryResolveVitePlusVersionFromLockfile(projectDir, inputs.cacheDependencyPath) ?? "latest"
+      tryResolveVitePlusVersionFromProject(projectDir) ??
+      tryResolveLockedVersion(projectDir, cacheDependencyPath) ??
+      "latest"
     );
+  }
+
+  // Require a direct dependency so we don't install a transitive dependency
+  // or a version that belongs to another workspace package.
+  function tryResolveLockedVersion(
+    projectDir: string,
+    cacheDependencyPath?: string,
+  ): string | undefined {
+    try {
+      const pkg: unknown = JSON.parse(readFileSync(join(projectDir, "package.json"), "utf8"));
+      const spec = findDepSpec(pkg);
+      if (!spec || !isLockfileResolvableSpec(spec)) {
+        return undefined;
+      }
+      return tryResolveVitePlusVersionFromLockfile(projectDir, cacheDependencyPath);
+    } catch {
+      return undefined;
+    }
   }
 
   /**
@@ -107,7 +114,10 @@ export function createVersionResolver(context: ResolutionContext): VersionResolv
    * ranges.
    */
   function resolveVitePlusVersionFile(filePath: string, baseDir?: string): string {
-    const fullPath = resolvePath(filePath, baseDir || getWorkspaceDir());
+    return readVersionFile(filePath, resolvePath(filePath, baseDir || getWorkspaceDir()));
+  }
+
+  function readVersionFile(filePath: string, fullPath: string): string {
     const filename = basename(fullPath);
 
     let version: string | undefined;
@@ -141,18 +151,48 @@ export function createVersionResolver(context: ResolutionContext): VersionResolv
     return version;
   }
 
-  /**
-   * Resolve an explicit `version-file` without failing the run: any error (missing
-   * file, no vite-plus entry, unresolvable spec, invalid JSON/YAML) is logged as a
-   * warning and returns undefined so the caller can fall back to "latest".
-   *
-   * A warning (not debug) because the user explicitly configured version-file, so a
-   * fallback to "latest" is worth surfacing.
-   */
-  function tryResolveVitePlusVersionFile(filePath: string, baseDir?: string): string | undefined {
+  // An absolute input can name the same checkout through a directory alias
+  // (e.g. /var and /private/var on macOS). Use the workspace path for both
+  // the upward search and the package key in a shared lockfile.
+  function resolveInputPath(filePath: string, baseDir: string): string {
+    const fullPath = resolvePath(filePath, baseDir);
+    const workspace = getWorkspaceDir();
+    if (isWithin(fullPath, workspace)) {
+      return fullPath;
+    }
     try {
-      return resolveVitePlusVersionFile(filePath, baseDir);
+      const root = realpathSync(workspace);
+      const dir = realpathSync(dirname(fullPath));
+      if (isWithin(dir, root)) {
+        return join(workspace, relative(root, dir), basename(fullPath));
+      }
+    } catch {
+      // Let the file reader report a missing or unreadable path.
+    }
+    return fullPath;
+  }
+
+  // Warn only when an explicit version-file falls back to "latest".
+  function tryResolveVitePlusVersionFile(
+    filePath: string,
+    baseDir = getWorkspaceDir(),
+    cacheDependencyPath?: string,
+  ): string | undefined {
+    const fullPath = resolveInputPath(filePath, baseDir);
+    try {
+      return readVersionFile(filePath, fullPath);
     } catch (error) {
+      if (basename(fullPath) === "package.json") {
+        // The manifest selects the workspace package, but both input paths
+        // are relative to working-directory.
+        const locked = tryResolveLockedVersion(
+          dirname(fullPath),
+          cacheDependencyPath ? resolveInputPath(cacheDependencyPath, baseDir) : undefined,
+        );
+        if (locked) {
+          return locked;
+        }
+      }
       warning(
         `Could not resolve the ${DISPLAY_NAME} version from version-file "${filePath}": ${
           error instanceof Error ? error.message : String(error)
@@ -169,7 +209,7 @@ export function createVersionResolver(context: ResolutionContext): VersionResolv
    * Unlike an explicit `version-file`, this logs at debug (the common "no pin"
    * case shouldn't warn on every run): a missing manifest, no vite-plus entry, or
    * an entry that can't be resolved to an exact version (e.g. a semver range like
-   * `^0.2.0`) simply returns undefined so the caller can fall back to "latest".
+   * `^0.2.0`) returns undefined so the caller can check the lockfile.
    */
   function tryResolveVitePlusVersionFromProject(projectDir: string): string | undefined {
     try {
@@ -266,24 +306,6 @@ export function createVersionResolver(context: ResolutionContext): VersionResolv
     tryResolveVitePlusVersionFile,
     tryResolveVitePlusVersionFromProject,
   };
-}
-
-/**
- * Gate for the lockfile fallback: the project's package.json must declare a
- * direct vite-plus dependency whose spec the lockfile can resolve to a published
- * npm version — a semver range or a `catalog:` reference. Non-registry specs
- * (file:/git:/workspace:/link:/npm: aliases, owner/repo shorthands) would expose
- * a lockfile "version" that doesn't correspond to the npm package, so they are
- * excluded (the run falls back to "latest").
- */
-function shouldConsultLockfile(projectDir: string): boolean {
-  try {
-    const pkg: unknown = JSON.parse(readFileSync(join(projectDir, "package.json"), "utf8"));
-    const spec = findDepSpec(pkg);
-    return spec !== undefined && isLockfileResolvableSpec(spec);
-  } catch {
-    return false;
-  }
 }
 
 function isLockfileResolvableSpec(spec: string): boolean {
@@ -412,8 +434,7 @@ function assertInstallableVersion(version: string, filePath: string): void {
     return;
   }
   throw new Error(
-    `Cannot use "${version}" resolved from ${filePath}: version-file requires an exact version or ` +
-      `dist-tag (semver ranges like "^0.2.0" or "0.2" and aliases like "npm:"/"git:" are not supported). ` +
-      `Pin an exact version, use a catalog, or set the action's \`version\` input.`,
+    `Cannot use "${version}" resolved from ${filePath}: installation requires an exact version or ` +
+      `dist-tag. Pin an exact version or set the \`version\` input`,
   );
 }

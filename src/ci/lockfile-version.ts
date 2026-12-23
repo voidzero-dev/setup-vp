@@ -30,9 +30,8 @@ export function createLockfileResolver(context: ResolutionContext): LockfileReso
   const { getWorkspaceDir, info, debug } = context;
 
   /**
-   * Resolve the exact `vite-plus` version from the project's lockfile, as a
-   * best-effort fallback for auto-detection when package.json only has a range
-   * (e.g. `^0.2.0`) that can't be resolved to a single installable version.
+   * Resolve the exact `vite-plus` version from the project's lockfile when
+   * the selected package.json only has a range (e.g. `^0.2.0`).
    *
    * Never throws: an unreadable/unsupported lockfile (including the binary
    * bun.lockb) or a lockfile without a `vite-plus` entry returns undefined so the
@@ -54,9 +53,7 @@ export function createLockfileResolver(context: ResolutionContext): LockfileReso
     // bun.lock may sit beside it (transitional repos have both) — prefer that.
     const lock = detected.filename.endsWith(".lockb") ? textBunLockBeside(detected) : detected;
     if (!lock) {
-      // Only the binary bun.lockb is present; it can't be read. This is a
-      // best-effort auto-detect (the user opted into nothing), so stay at debug
-      // like the package.json auto-detect sibling rather than warning every run.
+      // The caller decides whether to warn based on the version-file input.
       debug(
         `Cannot read ${detected.filename} (binary) to resolve the ${DISPLAY_NAME} version; using "latest". ` +
           `Use the text bun.lock, or set the \`version\` input.`,

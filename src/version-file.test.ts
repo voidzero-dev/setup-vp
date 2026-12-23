@@ -654,31 +654,94 @@ describe("resolveVitePlusVersion (precedence)", () => {
     process.env = originalEnv;
   });
 
-  it("uses an explicit version verbatim, ignoring the project", () => {
-    mockFiles({
-      "/workspace/package.json": JSON.stringify({ devDependencies: { "vite-plus": "0.2.0" } }),
-    });
-
-    expect(resolveVitePlusVersion({ ...baseInputs, version: "9.9.9" }, "/workspace")).toBe("9.9.9");
+  it("uses an explicit version without reading the version-file", () => {
+    const inputs = { ...baseInputs, version: "9.9.9", versionFile: "package.json" };
+    expect(resolveVitePlusVersion(inputs, "/workspace")).toBe("9.9.9");
+    expect(readFileSync).not.toHaveBeenCalled();
   });
 
-  it("resolves from an explicit version-file", () => {
+  const pnpmFiles = {
+    "/workspace/pnpm-workspace.yaml": "catalog:\n  vite-plus: ^0.2.0\n",
+    "/workspace/pnpm-lock.yaml": "importers:\n  .:\n    devDependencies:\n      vite-plus: 0.2.5\n",
+  };
+
+  it.each([
+    ["0.2.0", "0.2.0"],
+    ["next", "next"],
+    ["^0.2.0", "0.2.5"],
+    ["catalog:", "0.2.5"],
+  ])("resolves %s in an explicit package.json to %s without warning", (spec, expected) => {
     mockFiles({
-      "/workspace/package.json": JSON.stringify({ devDependencies: { "vite-plus": "0.2.0" } }),
+      ...pnpmFiles,
+      "/workspace/package.json": JSON.stringify({ devDependencies: { "vite-plus": spec } }),
+    });
+
+    const inputs = { ...baseInputs, versionFile: "package.json" };
+    expect(resolveVitePlusVersion(inputs, "/workspace")).toBe(expected);
+    expect(warning).not.toHaveBeenCalled();
+  });
+
+  it("selects the importer for the specified package.json in a shared lockfile", () => {
+    mockFiles({
+      "/workspace/package.json": JSON.stringify({ dependencies: { "vite-plus": "^1.0.0" } }),
+      "/workspace/packages/app/package.json": JSON.stringify({
+        dependencies: { "vite-plus": "^0.2.0" },
+      }),
+      "/workspace/pnpm-lock.yaml": [
+        "importers:",
+        "  .:",
+        "    dependencies:",
+        "      vite-plus: 1.0.1",
+        "  packages/app:",
+        "    dependencies:",
+        "      vite-plus: 0.2.5",
+      ].join("\n"),
+    });
+
+    const inputs = { ...baseInputs, versionFile: "packages/app/package.json" };
+    expect(resolveVitePlusVersion(inputs, "/workspace")).toBe("0.2.5");
+    expect(warning).not.toHaveBeenCalled();
+  });
+
+  it.each([undefined, "workspace:*", "npm:other@^0.2.0"])(
+    "ignores a locked version for an ineligible dependency (%s) in an explicit package.json",
+    (spec) => {
+      mockFiles({
+        "/workspace/package.json": JSON.stringify({ dependencies: { "vite-plus": "^0.2.0" } }),
+        "/workspace/app/package.json": JSON.stringify({ dependencies: { "vite-plus": spec } }),
+        "/workspace/app/yarn.lock": 'vite-plus@^0.2.0:\n  version "0.2.5"\n',
+      });
+
+      const inputs = { ...baseInputs, versionFile: "app/package.json" };
+      expect(resolveVitePlusVersion(inputs, "/workspace")).toBe("latest");
+      expect(warning).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("does not use the lockfile for an explicit YAML catalog", () => {
+    mockFiles({
+      ...pnpmFiles,
+      "/workspace/package.json": JSON.stringify({ devDependencies: { "vite-plus": "^0.2.0" } }),
     });
 
     expect(
-      resolveVitePlusVersion({ ...baseInputs, versionFile: "package.json" }, "/workspace"),
-    ).toBe("0.2.0");
-  });
-
-  it("falls back to latest when an explicit version-file can't be resolved", () => {
-    mockFiles({});
-
-    expect(
-      resolveVitePlusVersion({ ...baseInputs, versionFile: "package.json" }, "/workspace"),
+      resolveVitePlusVersion({ ...baseInputs, versionFile: "pnpm-workspace.yaml" }, "/workspace"),
     ).toBe("latest");
+    expect(warning).toHaveBeenCalledOnce();
   });
+
+  it.each(["package.json", "missing/package.json"])(
+    "warns once when %s cannot resolve a version",
+    (versionFile) => {
+      mockFiles({
+        "/workspace/package.json": JSON.stringify({ devDependencies: { "vite-plus": "^0.2.0" } }),
+      });
+
+      expect(resolveVitePlusVersion({ ...baseInputs, versionFile }, "/workspace")).toBe("latest");
+      expect(warning).toHaveBeenCalledOnce();
+      expect(warning).toHaveBeenCalledWith(expect.stringMatching(/Falling back to "latest"/));
+    },
+  );
 
   it("auto-detects an exact pin from package.json", () => {
     mockFiles({
