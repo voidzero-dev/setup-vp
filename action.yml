@@ -11,7 +11,7 @@ inputs:
     required: false
     default: ""
   version-file:
-    description: "Path to a file to resolve the Vite+ version from (package.json, pnpm-workspace.yaml, or .yarnrc.yml). For package.json, setup-vp resolves catalog references from the nearest catalog and semver ranges from the selected project's lockfile. Ignored when version is specified."
+    description: "Path to the file that specifies the Vite+ version (package.json, pnpm-workspace.yaml, or .yarnrc.yml). For package.json, setup-vp resolves `catalog:` entries from the nearest catalog and semver ranges from the project's lockfile. The version input takes precedence."
     required: false
   run-install:
     description: "Run `vp install` after setup. Accepts a boolean, a YAML object, or a list of objects. Only cwd and args are supported as keys."

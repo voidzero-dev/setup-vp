@@ -20,6 +20,7 @@ const YARN_VERSION_RE = /^[ \t]+version:?\s+"?(\d+\.\d+\.\d+[^"\s]*)"?/m;
 const YARN_NON_REGISTRY_SELECTOR_RE = /(?:^|[",\s])vite-plus@(?!npm:)[a-z][\w+.-]*:\S/i;
 const YARN_SOURCE_RE = /^ {2}(resolution:|resolved)\s+["']?([^"'\s]+)/m;
 const HTTP_URL_RE = /^https?:\/\//;
+const BUN_PACKAGE_VERSION_RE = /"vite-plus@(\d+\.\d+\.\d+[^"]*)"/g;
 
 export interface LockfileResolver {
   tryResolveVitePlusVersionFromLockfile: (
@@ -68,22 +69,19 @@ export function createLockfileResolver(context: ResolutionContext): LockfileReso
       return undefined;
     }
 
-    // Path from the lockfile's directory to the project, so npm/pnpm can pick the
-    // selected workspace package's entry rather than the first one seen.
-    const subPath = workspaceSubPath(dirname(lock.path), projectDir);
-    // An explicit package.json must belong to the selected lockfile's tree.
     // A cache path can point at an independent child or sibling project.
+    const subPath = workspaceSubPath(dirname(lock.path), projectDir);
     if (requiredRange !== undefined && subPath === undefined) {
       return undefined;
     }
-    const version = parseVitePlusVersionFromLockfile(lock, subPath, requiredRange !== undefined);
-    if (version && (requiredRange === undefined || satisfies(version, requiredRange))) {
-      info(`Resolved ${DISPLAY_NAME} version '${version}' from ${lock.filename}`);
-      return version;
+    const version = parseVitePlusVersionFromLockfile(lock, subPath, requiredRange);
+    if (!version) {
+      debug(`No matching ${DISPLAY_NAME} version found in ${lock.path}`);
+      return undefined;
     }
 
-    debug(`No matching ${DISPLAY_NAME} version found in ${lock.path}`);
-    return undefined;
+    info(`Resolved ${DISPLAY_NAME} version '${version}' from ${lock.filename}`);
+    return version;
   }
 
   // Locate the project's lockfile. An explicit cache-dependency-path is used
@@ -131,8 +129,7 @@ function workspaceSubPath(lockDir: string, projectDir: string): string | undefin
   if (!isWithin(projectDir, lockDir)) {
     return undefined;
   }
-  const rel = relative(lockDir, projectDir);
-  return rel ? rel.split(sep).join("/") : "";
+  return relative(lockDir, projectDir).split(sep).join("/");
 }
 
 function readTextLockfile(lock: LockFileInfo): string | undefined {
@@ -157,35 +154,40 @@ function readTextLockfile(lock: LockFileInfo): string | undefined {
 function parseVitePlusVersionFromLockfile(
   lock: LockFileInfo,
   subPath = "",
-  explicitPackage = false,
+  requiredRange?: string,
 ): string | undefined {
   const content = readTextLockfile(lock);
   if (!content) {
     return undefined;
   }
-  // Dispatch on the package-manager type (honoring detectLockFile's inference for
-  // non-standard filenames) rather than re-enumerating filenames.
-  // An empty path selects the root package. Only auto-detection omits the path.
-  const requiredWorkspace = explicitPackage ? subPath : undefined;
-  let version: string | undefined;
-  switch (lock.type) {
-    case LockFileType.Npm:
-      version = fromNpmLock(content, subPath);
-      break;
-    case LockFileType.Pnpm:
-      version = fromPnpmLock(content, subPath, Boolean(requiredWorkspace));
-      break;
-    case LockFileType.Yarn:
-      version = fromYarnLock(content, requiredWorkspace);
-      break;
-    case LockFileType.Bun:
-      version = fromBunTextLock(content, requiredWorkspace);
-      break;
-    default:
-      return undefined;
+  const version = extractLockedVersion(lock.type, content, subPath, requiredRange !== undefined);
+  if (!version || !VERSION_START_RE.test(version)) {
+    return undefined;
   }
+  if (requiredRange !== undefined && !satisfies(version, requiredRange)) {
+    return undefined;
+  }
+  return version;
+}
 
-  return version && VERSION_START_RE.test(version) ? version : undefined;
+function extractLockedVersion(
+  type: LockFileType,
+  content: string,
+  subPath: string,
+  explicitPackage: boolean,
+): string | undefined {
+  // An explicit nested manifest needs a matching workspace entry.
+  const workspace = explicitPackage ? subPath : "";
+  switch (type) {
+    case LockFileType.Npm:
+      return fromNpmLock(content, subPath);
+    case LockFileType.Pnpm:
+      return fromPnpmLock(content, subPath, Boolean(workspace));
+    case LockFileType.Yarn:
+      return fromYarnLock(content, workspace, explicitPackage);
+    case LockFileType.Bun:
+      return fromBunTextLock(content, workspace);
+  }
 }
 
 // npm / npm-shrinkwrap: lockfileVersion 2/3 store installs under `packages`,
@@ -323,15 +325,6 @@ function yarnWorkspaceDeclaresVitePlus(content: string, subPath: string): boolea
   );
 }
 
-function bunWorkspaceDeclaresVitePlus(content: string, subPath: string): boolean {
-  const { value } = lastYamlDocument(content);
-  return (
-    hasField(value, "workspaces") &&
-    hasField(value.workspaces, subPath) &&
-    declaresVitePlus(value.workspaces[subPath])
-  );
-}
-
 // Yarn resolutions can replace a registry range with a local package. Berry
 // writes the actual locator after the version. Classic can record only the
 // file: selector in the header, with no resolved URL.
@@ -343,13 +336,18 @@ function isRegistryYarnEntry(header: string, entry: string): boolean {
   if (!source) {
     return true;
   }
-  return source[1] === "resolution:"
-    ? source[2].startsWith(`${PACKAGE_NAME}@npm:`)
-    : HTTP_URL_RE.test(source[2]);
+  const [, field, locator] = source;
+  return field === "resolution:"
+    ? locator.startsWith(`${PACKAGE_NAME}@npm:`)
+    : HTTP_URL_RE.test(locator);
 }
 
-function fromYarnLock(content: string, requiredWorkspace?: string): string | undefined {
-  if (requiredWorkspace && !yarnWorkspaceDeclaresVitePlus(content, requiredWorkspace)) {
+function fromYarnLock(
+  content: string,
+  workspace: string,
+  checkSource: boolean,
+): string | undefined {
+  if (workspace && !yarnWorkspaceDeclaresVitePlus(content, workspace)) {
     return undefined;
   }
   const versions = new Set<string>();
@@ -359,7 +357,7 @@ function fromYarnLock(content: string, requiredWorkspace?: string): string | und
     if (!YARN_PACKAGE_HEADER_RE.test(header)) {
       continue;
     }
-    if (requiredWorkspace !== undefined && !isRegistryYarnEntry(header, entry)) {
+    if (checkSource && !isRegistryYarnEntry(header, entry)) {
       // Another entry may be a different workspace's registry dependency.
       return undefined;
     }
@@ -371,17 +369,25 @@ function fromYarnLock(content: string, requiredWorkspace?: string): string | und
   return singleVersion(versions);
 }
 
+function bunWorkspaceDeclaresVitePlus(content: string, subPath: string): boolean {
+  const { value } = lastYamlDocument(content);
+  return (
+    hasField(value, "workspaces") &&
+    hasField(value.workspaces, subPath) &&
+    declaresVitePlus(value.workspaces[subPath])
+  );
+}
+
 // bun.lock (text/JSONC): the `packages` map stores the resolved id as
 // `"vite-plus@0.2.1"`; the workspace specifier is `"vite-plus": "^0.2.0"` (no @).
 // Like yarn, a shared lockfile with more than one distinct version is ambiguous.
-function fromBunTextLock(content: string, requiredWorkspace?: string): string | undefined {
-  if (requiredWorkspace && !bunWorkspaceDeclaresVitePlus(content, requiredWorkspace)) {
+function fromBunTextLock(content: string, workspace: string): string | undefined {
+  if (workspace && !bunWorkspaceDeclaresVitePlus(content, workspace)) {
     return undefined;
   }
   const versions = new Set<string>();
-  const re = /"vite-plus@(\d+\.\d+\.\d+[^"]*)"/g;
-  for (let m = re.exec(content); m !== null; m = re.exec(content)) {
-    versions.add(m[1]);
+  for (const [, version] of content.matchAll(BUN_PACKAGE_VERSION_RE)) {
+    versions.add(version);
   }
   return singleVersion(versions);
 }

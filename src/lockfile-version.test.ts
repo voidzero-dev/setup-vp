@@ -508,33 +508,35 @@ describe("tryResolveVitePlusVersionFromLockfile", () => {
     ).toBeUndefined();
   });
 
+  const classicFile = '"vite-plus@file:./vendor/vite-plus":\n  version "1.0.40"';
+  const classicRange = 'vite-plus@^1.0.0:\n  version "1.0.40"';
   it.each([
-    [
-      "Classic file selector",
-      '"vite-plus@file:./vendor/vite-plus":\n  version "1.0.40"',
-      undefined,
-    ],
-    [
-      "Classic file URL",
-      'vite-plus@^1.0.0:\n  version "1.0.40"\n  resolved "file:./vendor/vite-plus"',
-      undefined,
-    ],
-    [
-      "Berry file resolution after the version",
-      '"vite-plus@npm:^1.0.0":\n  version: 1.0.40\n  resolution: "vite-plus@file:./vendor/vite-plus"',
-      undefined,
-    ],
-    [
-      "local and registry entries with the same version",
-      '"vite-plus@file:./vendor/vite-plus":\n  version "1.0.40"\n\nvite-plus@^1.0.0:\n  version "1.0.40"',
-      undefined,
-    ],
-    [
-      "Classic registry URL",
-      'vite-plus@^1.0.0:\n  version "1.0.40"\n  resolved "https://registry.yarnpkg.com/vite-plus/-/vite-plus-1.0.40.tgz"',
-      "1.0.40",
-    ],
-  ])("checks the Yarn source only for explicit files (%s)", (_case, content, expected) => {
+    { source: "Classic file selector", content: classicFile, expected: undefined },
+    {
+      source: "Classic file URL",
+      content: `${classicRange}\n  resolved "file:./vendor/vite-plus"`,
+      expected: undefined,
+    },
+    {
+      source: "Berry file resolution after the version",
+      content: [
+        '"vite-plus@npm:^1.0.0":',
+        "  version: 1.0.40",
+        '  resolution: "vite-plus@file:./vendor/vite-plus"',
+      ].join("\n"),
+      expected: undefined,
+    },
+    {
+      source: "local and registry entries with the same version",
+      content: `${classicFile}\n\n${classicRange}`,
+      expected: undefined,
+    },
+    {
+      source: "Classic registry URL",
+      content: `${classicRange}\n  resolved "https://registry.yarnpkg.com/vite-plus/-/vite-plus-1.0.40.tgz"`,
+      expected: "1.0.40",
+    },
+  ])("checks the Yarn source only for explicit files ($source)", ({ content, expected }) => {
     readDirectory.mockReturnValue(["yarn.lock"]);
     vi.mocked(readFileSync).mockReturnValue(content);
     expect(tryResolveVitePlusVersionFromLockfile("/repo", undefined, "^1.0.0")).toBe(expected);

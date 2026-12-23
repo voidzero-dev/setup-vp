@@ -143,10 +143,10 @@ steps:
       cache: true
 ```
 
-Set `version-file` to select a specific file. For an explicit `package.json`,
-the action uses a locked version only if it belongs to the selected package
-and satisfies its version range. This also applies to a range from a catalog.
-If the action cannot resolve a version, it warns once and uses `latest`.
+Use `version-file` to select a file. If you select a `package.json`, the
+locked version must belong to that package and satisfy its range, including
+a range from a catalog. If the action cannot resolve a version from the
+selected file, it warns once and uses `latest`.
 
 ```yaml
 steps:
@@ -157,21 +157,20 @@ steps:
       cache: true
 ```
 
-The action looks for a lockfile in the directory that contains `package.json`
-and then in each parent up to the workspace root. For example, with
-`version-file: packages/app/package.json`, it uses the version locked for
-`packages/app` in a shared pnpm or npm lockfile. An ancestor lockfile must
-identify the selected package. Yarn Classic does not record workspace
-membership, so a nested package needs its own `yarn.lock` or an explicit `version`.
+The action searches for a lockfile from the directory of `package.json` up
+to the workspace root. For example, `version-file: packages/app/package.json`
+selects the `packages/app` entry in a shared pnpm or npm lockfile. Yarn Classic
+does not record workspace membership, so a nested package needs its own
+`yarn.lock` or an explicit `version`.
 
-Set `cache-dependency-path` to select a lockfile. The action resolves both
+Use `cache-dependency-path` to select a lockfile. The action resolves both
 relative paths from `working-directory`. A lockfile in a child or sibling
 project cannot supply the version for an explicit `package.json`.
 
-Supported lockfiles are `pnpm-lock.yaml`, `package-lock.json`,
-`npm-shrinkwrap.json`, `yarn.lock`, and the text `bun.lock`. The action
-cannot read versions from the binary `bun.lockb`. It skips the lockfile for
-transitive dependencies and non-registry sources such as `workspace:` and `file:`.
+The action reads versions from `pnpm-lock.yaml`, `package-lock.json`,
+`npm-shrinkwrap.json`, `yarn.lock`, and `bun.lock`. It cannot read the binary
+`bun.lockb`. It skips the lockfile for transitive dependencies and
+non-registry sources such as `workspace:` and `file:`.
 
 When the `package.json` entry is `catalog:` / `catalog:<name>`, it is resolved
 through the nearest catalog source (searching upward from the manifest),
@@ -348,7 +347,7 @@ jobs:
 | Input                   | Description                                                                                                        | Required | Default               |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------ | -------- | --------------------- |
 | `version`               | Version of Vite+ to install. Takes precedence over `version-file`                                                  | No       | auto / `latest`       |
-| `version-file`          | Path to a file to resolve the Vite+ version from (`package.json`, `pnpm-workspace.yaml`, or `.yarnrc.yml`)         | No       |                       |
+| `version-file`          | Path to the file that specifies the Vite+ version (`package.json`, `pnpm-workspace.yaml`, or `.yarnrc.yml`)        | No       |                       |
 | `node-version`          | Node.js version to install via `vp env use`                                                                        | No       | Vite+ resolution      |
 | `node-version-file`     | Path to file containing Node.js version (`.nvmrc`, `.node-version`, `.tool-versions`, `package.json`)              | No       |                       |
 | `node-manager`          | Control Vite+'s Node.js manager: `false` keeps the runner's Node.js, `true` leaves the installer default unchanged | No       | Auto (on for CI)      |

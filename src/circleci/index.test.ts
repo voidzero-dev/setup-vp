@@ -102,25 +102,28 @@ function sourceBashEnv(file: string, names: Array<string>): Array<string> {
 
 describe("CircleCI prepare", () => {
   it.each(["", "pnpm-lock.yaml"])(
-    "selects the workspace package through a directory alias with cache-dependency-path '%s'",
+    "resolves a symlinked version-file with cache-dependency-path '%s'",
     async (lockfile) => {
       const { root, temp, env } = fixture({
         SETUP_VP_VERSION: "",
         SETUP_VP_CACHE_DEPENDENCY_PATH: lockfile,
       });
-      const alias = path.join(temp, "checkout");
-      symlinkSync(root, alias, process.platform === "win32" ? "junction" : "dir");
-      mkdirSync(path.join(root, "web"));
-      writeFileSync(
-        path.join(root, "web", "package.json"),
-        JSON.stringify({ dependencies: { "vite-plus": "^0.2.0" } }),
-      );
+      const web = path.join(root, "web");
+      mkdirSync(web);
+      writeFileSync(path.join(web, "package.json"), '{"dependencies":{"vite-plus":"^0.2.0"}}');
       writeFileSync(
         path.join(root, "pnpm-lock.yaml"),
-        "importers:\n  .: {dependencies: {vite-plus: 1.0.2}}\n  web: {dependencies: {vite-plus: 0.2.5}}\n",
+        [
+          "importers:",
+          "  .: {dependencies: {vite-plus: 1.0.2}}",
+          "  web: {dependencies: {vite-plus: 0.2.5}}",
+          "",
+        ].join("\n"),
       );
-      env.SETUP_VP_VERSION_FILE = path.join(alias, "web", "package.json");
 
+      const alias = path.join(temp, "checkout");
+      symlinkSync(root, alias, process.platform === "win32" ? "junction" : "dir");
+      env.SETUP_VP_VERSION_FILE = path.join(alias, "web", "package.json");
       await runPrepare(env, root);
 
       expect(installVitePlus).toHaveBeenCalledWith("0.2.5", expect.any(Object));

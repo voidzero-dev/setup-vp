@@ -35,10 +35,8 @@ interface Inputs {
   readonly cacheDependencyPath?: string;
 }
 
-interface VersionSpec {
-  version: string | undefined;
-  direct: boolean;
-}
+// Only a direct dependency can select a version from a lockfile.
+type VersionSpec = { dependency: string; projectDir: string } | { catalog: string | undefined };
 
 export interface VersionResolver {
   resolveVitePlusVersion: (inputs: Inputs, projectDir: string) => string;
@@ -55,8 +53,6 @@ export function createVersionResolver(context: ResolutionContext): VersionResolv
   const { getWorkspaceDir, info, debug, warning } = context;
   const { tryResolveVitePlusVersionFromLockfile } = createLockfileResolver(context);
 
-  // An explicit version wins. Otherwise use the selected file or the project's
-  // package.json. Only package.json can fall back to a lockfile before "latest".
   function resolveVitePlusVersion(inputs: Inputs, projectDir: string): string {
     const { version, versionFile, cacheDependencyPath } = inputs;
     if (version) {
@@ -69,106 +65,40 @@ export function createVersionResolver(context: ResolutionContext): VersionResolv
       );
     }
 
-    return (
-      tryResolveVitePlusVersionFromProject(projectDir) ??
-      tryAutoDetectLockedVersion(projectDir, cacheDependencyPath) ??
-      "latest"
-    );
+    return tryResolveVitePlusVersionFromProject(projectDir, { cacheDependencyPath }) ?? "latest";
   }
 
-  // Require a direct dependency so we don't install a transitive dependency
-  // or a version that belongs to another workspace package.
-  function tryAutoDetectLockedVersion(
-    projectDir: string,
-    cacheDependencyPath?: string,
-  ): string | undefined {
-    try {
-      const pkg: unknown = JSON.parse(readFileSync(join(projectDir, "package.json"), "utf8"));
-      const spec = findDepSpec(pkg);
-      if (!spec || !isLockfileResolvableSpec(spec)) {
-        return undefined;
-      }
-      return tryResolveVitePlusVersionFromLockfile(projectDir, cacheDependencyPath);
-    } catch {
-      return undefined;
-    }
-  }
-
-  /**
-   * Resolve the Vite+ version to install from a checked-out project file, so CI
-   * can keep a single source of truth for the version instead of duplicating it
-   * in workflow YAML.
-   *
-   * Supports:
-   *  - package.json: reads the `vite-plus` entry from dependencies /
-   *    devDependencies. When the entry is `catalog:` / `catalog:<name>`, it is
-   *    resolved through the nearest catalog source (searching upward from the
-   *    manifest directory):
-   *      - pnpm-workspace.yaml (pnpm)
-   *      - .yarnrc.yml (yarn)
-   *      - a root package.json `catalog`/`catalogs` (bun, top-level or under
-   *        `workspaces`)
-   *    A package.json that declares its own default catalog but does not list
-   *    vite-plus as a dependency (e.g. a bun workspace root) resolves from that
-   *    catalog directly.
-   *  - pnpm-workspace.yaml / .yarnrc.yml: reads the `vite-plus` entry directly
-   *    from the default catalog.
-   *
-   * The resolved value should be an exact version or dist-tag; the install script
-   * fetches it straight from the npm registry, which does not resolve semver
-   * ranges.
-   */
+  // Strict file reads require an exact version or dist-tag.
   function resolveVitePlusVersionFile(filePath: string, baseDir?: string): string {
-    return readVersionFile(filePath, resolvePath(filePath, baseDir || getWorkspaceDir()));
+    const fullPath = resolvePath(filePath, baseDir || getWorkspaceDir());
+    return resolveVersionSpec(filePath, readVersionSpec(filePath, fullPath));
   }
 
-  function readVersionSpec(filePath: string, fullPath: string): VersionSpec {
-    const filename = basename(fullPath);
-    if (filename === "package.json") {
-      return resolveFromPackageJson(fullPath);
-    }
-    if (YAML_CATALOG_SOURCES.includes(filename)) {
-      const version = catalogEntryFromYaml(
-        fullPath,
-        "default",
-        `in default catalog of ${fullPath}`,
-      );
-      if (version === undefined) {
-        throw new Error(`${PACKAGE_NAME} not found in default catalog of ${fullPath}`);
-      }
-      return { version, direct: false };
-    }
-    throw new Error(
-      `Unsupported version-file: ${filePath} (expected package.json, ${YAML_CATALOG_SOURCES.join(", ")})`,
-    );
-  }
-
-  function readVersionFile(
+  function resolveVersionSpec(
     filePath: string,
-    fullPath: string,
-    resolveRange?: (range: string) => string | undefined,
+    spec: VersionSpec,
+    lockfile?: { baseDir: string; cacheDependencyPath?: string },
   ): string {
-    const spec = readVersionSpec(filePath, fullPath);
-    // Trim first so a whitespace-only entry (e.g. a malformed catalog value) is
-    // reported as "not found" rather than a confusing `Cannot use ""` later.
-    let version = spec.version?.trim();
+    const raw =
+      "dependency" in spec ? resolveDependencySpec(spec.dependency, spec.projectDir) : spec.catalog;
+    // Keep the "v" in dist-tags such as "vnext".
+    const version = raw?.trim().replace(VERSION_PREFIX_RE, "");
     if (!version) {
       throw new Error(`No ${PACKAGE_NAME} version found in ${filePath}`);
     }
-
-    // Strip a leading lowercase 'v' prefix from a version (e.g. "v0.2.0" ->
-    // "0.2.0"), but only before a digit so v-prefixed dist-tags like "vnext" (or a
-    // capitalized "V2beta") are preserved.
-    version = version.replace(VERSION_PREFIX_RE, "");
     if (isInstallableVersion(version)) {
       info(`Resolved ${DISPLAY_NAME} version '${version}' from ${filePath}`);
       return version;
     }
 
-    // Check the spec after expanding catalog references. A catalog can also
-    // point to a local package, which has no registry version to install.
-    if (spec.direct && resolveRange && isValidRange(version)) {
-      const locked = resolveRange(version);
+    // A catalog can expand to a local dependency. Check the expanded range.
+    if (lockfile && "dependency" in spec && isValidRange(version)) {
+      // Both inputs are relative to working-directory. The manifest selects the package.
+      const { baseDir, cacheDependencyPath } = lockfile;
+      const lockPath = cacheDependencyPath
+        ? resolveInputPath(cacheDependencyPath, baseDir)
+        : undefined;
+      const locked = tryResolveVitePlusVersionFromLockfile(spec.projectDir, lockPath, version);
       if (locked) {
         return locked;
       }
@@ -208,15 +138,8 @@ export function createVersionResolver(context: ResolutionContext): VersionResolv
   ): string | undefined {
     const fullPath = resolveInputPath(filePath, baseDir);
     try {
-      // The manifest selects the workspace package, but both input paths
-      // are relative to working-directory.
-      return readVersionFile(filePath, fullPath, (range) =>
-        tryResolveVitePlusVersionFromLockfile(
-          dirname(fullPath),
-          cacheDependencyPath ? resolveInputPath(cacheDependencyPath, baseDir) : undefined,
-          range,
-        ),
-      );
+      const spec = readVersionSpec(filePath, fullPath);
+      return resolveVersionSpec(filePath, spec, { baseDir, cacheDependencyPath });
     } catch (error) {
       warning(
         `Could not resolve the ${DISPLAY_NAME} version from version-file "${filePath}": ${
@@ -227,59 +150,46 @@ export function createVersionResolver(context: ResolutionContext): VersionResolv
     }
   }
 
-  /**
-   * Best-effort auto-detection of the Vite+ version from the project's
-   * package.json, used when neither `version` nor `version-file` is configured.
-   *
-   * Unlike an explicit `version-file`, this logs at debug (the common "no pin"
-   * case shouldn't warn on every run): a missing manifest, no vite-plus entry, or
-   * an entry that can't be resolved to an exact version (e.g. a semver range like
-   * `^0.2.0`) returns undefined so the caller can check the lockfile.
-   */
-  function tryResolveVitePlusVersionFromProject(projectDir: string): string | undefined {
+  // The standalone helper checks only the manifest. Full auto-detection also
+  // checks the lockfile using the original declaration, even for unresolved catalogs.
+  function tryResolveVitePlusVersionFromProject(
+    projectDir: string,
+    lockfile?: { cacheDependencyPath?: string },
+  ): string | undefined {
+    let spec: VersionSpec | undefined;
     try {
-      return resolveVitePlusVersionFile("package.json", projectDir);
+      const fullPath = join(projectDir || getWorkspaceDir(), "package.json");
+      spec = readPackageSpec(fullPath);
+      return resolveVersionSpec("package.json", spec);
     } catch (error) {
       debug(
         `Could not auto-detect ${DISPLAY_NAME} version from package.json in ${projectDir}: ${
           error instanceof Error ? error.message : String(error)
         }`,
       );
+    }
+
+    if (!lockfile || !canAutoDetectFromLockfile(spec)) {
+      return undefined;
+    }
+    try {
+      return tryResolveVitePlusVersionFromLockfile(projectDir, lockfile.cacheDependencyPath);
+    } catch {
       return undefined;
     }
   }
 
-  function resolveFromPackageJson(pkgPath: string): VersionSpec {
-    const content = readFile(pkgPath, "version-file");
-
-    let pkg: unknown;
-    try {
-      pkg = JSON.parse(content);
-    } catch {
-      throw new Error("Failed to parse package.json: invalid JSON");
-    }
-
-    const spec = findDepSpec(pkg);
-    if (!spec) {
-      // A directly-targeted package.json may itself declare the default catalog
-      // (e.g. a bun workspace root) without listing vite-plus as a dependency.
-      return {
-        version: packageJsonCatalogEntry(pkg, "default", `in default catalog of ${pkgPath}`),
-        direct: false,
-      };
-    }
-
+  function resolveDependencySpec(spec: string, projectDir: string): string {
     if (spec.startsWith(CATALOG_PREFIX)) {
-      return { version: resolveCatalogSpec(spec, dirname(pkgPath)), direct: true };
+      return resolveCatalogSpec(spec, projectDir);
     }
-
     if (spec.startsWith("workspace:")) {
       throw new Error(
         `Cannot resolve "${spec}" for ${PACKAGE_NAME}: the workspace protocol has no published version`,
       );
     }
 
-    return { version: spec, direct: true };
+    return spec;
   }
 
   /**
@@ -336,14 +246,45 @@ export function createVersionResolver(context: ResolutionContext): VersionResolv
   };
 }
 
-function isLockfileResolvableSpec(spec: string): boolean {
-  if (spec.startsWith(CATALOG_PREFIX)) {
-    return true;
+function readVersionSpec(filePath: string, fullPath: string): VersionSpec {
+  const filename = basename(fullPath);
+  if (filename === "package.json") {
+    return readPackageSpec(fullPath);
   }
-  // Exclude non-registry protocols/aliases (contain ':' or '@') and repo/path
-  // shorthands (the '/' and '\\' in the class are intentional); only plain
-  // semver ranges qualify.
-  return !NON_REGISTRY_SPEC_RE.test(spec);
+  if (!YAML_CATALOG_SOURCES.includes(filename)) {
+    throw new Error(
+      `Unsupported version-file: ${filePath} (expected package.json, ${YAML_CATALOG_SOURCES.join(", ")})`,
+    );
+  }
+  const catalog = catalogEntryFromYaml(fullPath, "default", `in default catalog of ${fullPath}`);
+  if (catalog === undefined) {
+    throw new Error(`${PACKAGE_NAME} not found in default catalog of ${fullPath}`);
+  }
+  return { catalog };
+}
+
+function readPackageSpec(fullPath: string): VersionSpec {
+  const content = readFile(fullPath, "version-file");
+  let pkg: unknown;
+  try {
+    pkg = JSON.parse(content);
+  } catch {
+    throw new Error("Failed to parse package.json: invalid JSON");
+  }
+  const dependency = findDepSpec(pkg);
+  if (dependency) {
+    return { dependency, projectDir: dirname(fullPath) };
+  }
+  // A Bun workspace root can define a default catalog without installing vite-plus.
+  return { catalog: packageJsonCatalogEntry(pkg, "default", `in default catalog of ${fullPath}`) };
+}
+
+function canAutoDetectFromLockfile(spec: VersionSpec | undefined): boolean {
+  if (!spec || !("dependency" in spec)) {
+    return false;
+  }
+  // Auto-detection accepts catalog references and skips aliases, URLs and paths.
+  return spec.dependency.startsWith(CATALOG_PREFIX) || !NON_REGISTRY_SPEC_RE.test(spec.dependency);
 }
 
 function readFile(fullPath: string, label: string): string {
