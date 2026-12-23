@@ -697,6 +697,46 @@ describe("resolveVitePlusVersion (precedence)", () => {
     expectVersionFileFallback();
   });
 
+  it("rejects a local Yarn resolution even when its version satisfies the declared range", () => {
+    mockFiles({
+      "/workspace/package.json": JSON.stringify({
+        devDependencies: { "vite-plus": "^1.0.0" },
+        resolutions: { "vite-plus": "file:./vendor/vite-plus" },
+      }),
+      "/workspace/yarn.lock": [
+        '"fixture@workspace:.":',
+        '  resolution: "fixture@workspace:."',
+        "  dependencies:",
+        '    vite-plus: "npm:^1.0.0"',
+        "",
+        '"vite-plus@file:./vendor/vite-plus::locator=fixture%40workspace%3A.":',
+        "  version: 1.0.40",
+        '  resolution: "vite-plus@file:./vendor/vite-plus#./vendor/vite-plus::hash=807937&locator=fixture%40workspace%3A."',
+      ].join("\n"),
+    });
+
+    expectVersionFileFallback();
+  });
+
+  it("uses the Yarn npm resolution for an explicit package.json", () => {
+    mockFiles({
+      "/workspace/package.json": JSON.stringify({ devDependencies: { "vite-plus": "^1.0.0" } }),
+      "/workspace/yarn.lock": [
+        '"vite-plus@npm:^1.0.0":',
+        "  version: 1.0.40",
+        '  resolution: "vite-plus@npm:1.0.40"',
+        "",
+        '"other@file:./vendor/other":',
+        "  version: 2.0.0",
+        '  resolution: "other@file:./vendor/other"',
+      ].join("\n"),
+    });
+
+    const inputs = { ...baseInputs, versionFile: "package.json" };
+    expect(resolveVitePlusVersion(inputs, "/workspace")).toBe("1.0.40");
+    expect(warning).not.toHaveBeenCalled();
+  });
+
   it.each([
     ["workspace:*", "0.0.0-use.local"],
     ["file:./vendor/vite-plus", "1.2.3"],

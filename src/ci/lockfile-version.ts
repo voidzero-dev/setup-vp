@@ -14,10 +14,12 @@ import type { ResolutionContext } from "./resolution.js";
 const VERSION_START_RE = /^\d+\.\d+\.\d+/;
 const PNPM_PACKAGE_VERSION_RE = /^\s*\/?vite-plus@(\d+\.\d+\.\d+[^\s():'"]*)/m;
 const PNPM_PEER_SUFFIX_RE = /\(.*$/;
-const LINE_BREAK_RE = /\r?\n/;
-const INDENTED_LINE_RE = /^\s/;
+const YARN_ENTRY_SEPARATOR_RE = /\r?\n(?=\S)/;
 const YARN_PACKAGE_HEADER_RE = /(?:^|[",\s])vite-plus@/;
-const YARN_VERSION_RE = /^\s+version:?\s+"?(\d+\.\d+\.\d+[^"\s]*)"?/;
+const YARN_VERSION_RE = /^[ \t]+version:?\s+"?(\d+\.\d+\.\d+[^"\s]*)"?/m;
+const YARN_NON_REGISTRY_SELECTOR_RE = /(?:^|[",\s])vite-plus@(?!npm:)[a-z][\w+.-]*:\S/i;
+const YARN_SOURCE_RE = /^ {2}(resolution:|resolved)\s+["']?([^"'\s]+)/m;
+const HTTP_URL_RE = /^https?:\/\//;
 
 export interface LockfileResolver {
   tryResolveVitePlusVersionFromLockfile: (
@@ -155,7 +157,7 @@ function readTextLockfile(lock: LockFileInfo): string | undefined {
 function parseVitePlusVersionFromLockfile(
   lock: LockFileInfo,
   subPath = "",
-  requireMembership = false,
+  explicitPackage = false,
 ): string | undefined {
   const content = readTextLockfile(lock);
   if (!content) {
@@ -163,7 +165,8 @@ function parseVitePlusVersionFromLockfile(
   }
   // Dispatch on the package-manager type (honoring detectLockFile's inference for
   // non-standard filenames) rather than re-enumerating filenames.
-  const requiredWorkspace = requireMembership ? subPath : "";
+  // An empty path selects the root package. Only auto-detection omits the path.
+  const requiredWorkspace = explicitPackage ? subPath : undefined;
   let version: string | undefined;
   switch (lock.type) {
     case LockFileType.Npm:
@@ -329,25 +332,40 @@ function bunWorkspaceDeclaresVitePlus(content: string, subPath: string): boolean
   );
 }
 
-// Yarn Classic and Berry use unindented headers and an indented version line.
-// Workspace membership alone cannot distinguish multiple locked versions.
-function fromYarnLock(content: string, requiredWorkspace: string): string | undefined {
+// Yarn resolutions can replace a registry range with a local package. Berry
+// writes the actual locator after the version. Classic can record only the
+// file: selector in the header, with no resolved URL.
+function isRegistryYarnEntry(header: string, entry: string): boolean {
+  if (YARN_NON_REGISTRY_SELECTOR_RE.test(header)) {
+    return false;
+  }
+  const source = entry.match(YARN_SOURCE_RE);
+  if (!source) {
+    return true;
+  }
+  return source[1] === "resolution:"
+    ? source[2].startsWith(`${PACKAGE_NAME}@npm:`)
+    : HTTP_URL_RE.test(source[2]);
+}
+
+function fromYarnLock(content: string, requiredWorkspace?: string): string | undefined {
   if (requiredWorkspace && !yarnWorkspaceDeclaresVitePlus(content, requiredWorkspace)) {
     return undefined;
   }
   const versions = new Set<string>();
-  const lines = content.split(LINE_BREAK_RE);
-  for (let i = 0; i < lines.length; i++) {
-    // An unindented vite-plus entry header starts a candidate block.
-    if (INDENTED_LINE_RE.test(lines[i]) || !YARN_PACKAGE_HEADER_RE.test(lines[i])) {
+  // Each unindented header starts a new entry in both Classic and Berry.
+  for (const entry of content.split(YARN_ENTRY_SEPARATOR_RE)) {
+    const [header] = entry.split("\n", 1);
+    if (!YARN_PACKAGE_HEADER_RE.test(header)) {
       continue;
     }
-    for (let j = i + 1; j < lines.length && INDENTED_LINE_RE.test(lines[j]); j++) {
-      const m = lines[j].match(YARN_VERSION_RE);
-      if (m) {
-        versions.add(m[1]);
-        break;
-      }
+    if (requiredWorkspace !== undefined && !isRegistryYarnEntry(header, entry)) {
+      // Another entry may be a different workspace's registry dependency.
+      return undefined;
+    }
+    const version = entry.match(YARN_VERSION_RE)?.[1];
+    if (version) {
+      versions.add(version);
     }
   }
   return singleVersion(versions);
@@ -356,7 +374,7 @@ function fromYarnLock(content: string, requiredWorkspace: string): string | unde
 // bun.lock (text/JSONC): the `packages` map stores the resolved id as
 // `"vite-plus@0.2.1"`; the workspace specifier is `"vite-plus": "^0.2.0"` (no @).
 // Like yarn, a shared lockfile with more than one distinct version is ambiguous.
-function fromBunTextLock(content: string, requiredWorkspace: string): string | undefined {
+function fromBunTextLock(content: string, requiredWorkspace?: string): string | undefined {
   if (requiredWorkspace && !bunWorkspaceDeclaresVitePlus(content, requiredWorkspace)) {
     return undefined;
   }

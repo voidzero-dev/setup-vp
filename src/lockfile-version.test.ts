@@ -508,6 +508,39 @@ describe("tryResolveVitePlusVersionFromLockfile", () => {
     ).toBeUndefined();
   });
 
+  it.each([
+    [
+      "Classic file selector",
+      '"vite-plus@file:./vendor/vite-plus":\n  version "1.0.40"',
+      undefined,
+    ],
+    [
+      "Classic file URL",
+      'vite-plus@^1.0.0:\n  version "1.0.40"\n  resolved "file:./vendor/vite-plus"',
+      undefined,
+    ],
+    [
+      "Berry file resolution after the version",
+      '"vite-plus@npm:^1.0.0":\n  version: 1.0.40\n  resolution: "vite-plus@file:./vendor/vite-plus"',
+      undefined,
+    ],
+    [
+      "local and registry entries with the same version",
+      '"vite-plus@file:./vendor/vite-plus":\n  version "1.0.40"\n\nvite-plus@^1.0.0:\n  version "1.0.40"',
+      undefined,
+    ],
+    [
+      "Classic registry URL",
+      'vite-plus@^1.0.0:\n  version "1.0.40"\n  resolved "https://registry.yarnpkg.com/vite-plus/-/vite-plus-1.0.40.tgz"',
+      "1.0.40",
+    ],
+  ])("checks the Yarn source only for explicit files (%s)", (_case, content, expected) => {
+    readDirectory.mockReturnValue(["yarn.lock"]);
+    vi.mocked(readFileSync).mockReturnValue(content);
+    expect(tryResolveVitePlusVersionFromLockfile("/repo", undefined, "^1.0.0")).toBe(expected);
+    expect(tryResolveVitePlusVersionFromLockfile("/repo")).toBe("1.0.40");
+  });
+
   it("does not use a legacy pnpm root pin for an explicit nested package", () => {
     vi.mocked(existsSync).mockReturnValue(true);
     vi.mocked(readFileSync).mockReturnValue("dependencies:\n  vite-plus: 0.2.5\n");
