@@ -113,6 +113,37 @@ describe("Azure parity", () => {
     expect(ports.logWarning).not.toHaveBeenCalled();
   });
 
+  it.each([
+    [
+      "package-lock.json",
+      JSON.stringify({ packages: { "node_modules/vite-plus": { version: "0.2.5" } } }),
+    ],
+    ["pnpm-lock.yaml", "importers:\n  .: {dependencies: {vite-plus: 0.2.5}}\n"],
+  ])(
+    "ignores a child project's %s even when its version satisfies the range",
+    async (file, content) => {
+      const { project, env, ports } = fixture();
+      writeFileSync(
+        path.join(project, "package.json"),
+        JSON.stringify({ dependencies: { "vite-plus": "^0.2.0" } }),
+      );
+      mkdirSync(path.join(project, "other"));
+      writeFileSync(path.join(project, "other", file), content);
+
+      await runPrepare(
+        {
+          ...env,
+          SETUP_VP_VERSION_FILE: "package.json",
+          SETUP_VP_CACHE_DEPENDENCY_PATH: `other/${file}`,
+        },
+        ports,
+      );
+
+      expect(ports.installVitePlus).toHaveBeenCalledWith("latest", expect.any(Object));
+      expect(ports.logWarning).toHaveBeenCalledOnce();
+    },
+  );
+
   it("supports explicit version files and rejects conflicting Node manager settings", async () => {
     const { project, env, ports } = fixture();
     writeFileSync(

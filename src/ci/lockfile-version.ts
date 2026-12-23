@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
+import { satisfies } from "verkit";
 import { parseAllDocuments } from "yaml";
 import { hasField, isObject, stringField } from "./object.js";
 import { detectLockFile } from "./cache.js";
@@ -22,6 +23,7 @@ export interface LockfileResolver {
   tryResolveVitePlusVersionFromLockfile: (
     projectDir: string,
     cacheDependencyPath?: string,
+    requiredRange?: string,
   ) => string | undefined;
   parseVitePlusVersionFromLockfile: (lock: LockFileInfo, subPath?: string) => string | undefined;
 }
@@ -32,6 +34,8 @@ export function createLockfileResolver(context: ResolutionContext): LockfileReso
   /**
    * Resolve the exact `vite-plus` version from the project's lockfile when
    * the selected package.json only has a range (e.g. `^0.2.0`).
+   * An explicit version-file supplies requiredRange to check both package
+   * membership and the resolved version. Auto-detection omits it.
    *
    * Never throws: an unreadable/unsupported lockfile (including the binary
    * bun.lockb) or a lockfile without a `vite-plus` entry returns undefined so the
@@ -40,6 +44,7 @@ export function createLockfileResolver(context: ResolutionContext): LockfileReso
   function tryResolveVitePlusVersionFromLockfile(
     projectDir: string,
     cacheDependencyPath?: string,
+    requiredRange?: string,
   ): string | undefined {
     // Detect silently: on the cache path `restoreCache` logs the authoritative
     // "Auto-detected lock file" line, and a successful resolve reports its own
@@ -64,13 +69,18 @@ export function createLockfileResolver(context: ResolutionContext): LockfileReso
     // Path from the lockfile's directory to the project, so npm/pnpm can pick the
     // selected workspace package's entry rather than the first one seen.
     const subPath = workspaceSubPath(dirname(lock.path), projectDir);
-    const version = parseVitePlusVersionFromLockfile(lock, subPath);
-    if (version) {
+    // An explicit package.json must belong to the selected lockfile's tree.
+    // A cache path can point at an independent child or sibling project.
+    if (requiredRange !== undefined && subPath === undefined) {
+      return undefined;
+    }
+    const version = parseVitePlusVersionFromLockfile(lock, subPath, requiredRange !== undefined);
+    if (version && (requiredRange === undefined || satisfies(version, requiredRange))) {
       info(`Resolved ${DISPLAY_NAME} version '${version}' from ${lock.filename}`);
       return version;
     }
 
-    debug(`No ${DISPLAY_NAME} version found in ${lock.path}`);
+    debug(`No matching ${DISPLAY_NAME} version found in ${lock.path}`);
     return undefined;
   }
 
@@ -113,14 +123,28 @@ function textBunLockBeside(lock: LockFileInfo): LockFileInfo | undefined {
 }
 
 // POSIX-style path from the lockfile's directory to the project ("" at the
-// root, or when the project is outside the lockfile's tree). pnpm importer keys
+// root, undefined outside the lockfile's tree). pnpm importer keys
 // and npm workspace lock paths are relative to the lockfile and slash-separated.
-function workspaceSubPath(lockDir: string, projectDir: string): string {
+function workspaceSubPath(lockDir: string, projectDir: string): string | undefined {
   if (!isWithin(projectDir, lockDir)) {
-    return "";
+    return undefined;
   }
   const rel = relative(lockDir, projectDir);
   return rel ? rel.split(sep).join("/") : "";
+}
+
+function readTextLockfile(lock: LockFileInfo): string | undefined {
+  // bun ships two lockfiles under the same LockFileType; only the text one is
+  // readable, so screen out the binary variant before dispatching on type.
+  if (lock.filename.endsWith(".lockb")) {
+    return undefined;
+  }
+
+  try {
+    return readFileSync(lock.path, "utf8");
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -128,35 +152,31 @@ function workspaceSubPath(lockDir: string, projectDir: string): string {
  * undefined for an unreadable file, an unsupported/binary format, or a lockfile
  * that does not pin vite-plus.
  */
-function parseVitePlusVersionFromLockfile(lock: LockFileInfo, subPath = ""): string | undefined {
-  // bun ships two lockfiles under the same LockFileType; only the text one is
-  // readable, so screen out the binary variant before dispatching on type.
-  if (lock.filename.endsWith(".lockb")) {
+function parseVitePlusVersionFromLockfile(
+  lock: LockFileInfo,
+  subPath = "",
+  requireMembership = false,
+): string | undefined {
+  const content = readTextLockfile(lock);
+  if (!content) {
     return undefined;
   }
-
-  let content: string;
-  try {
-    content = readFileSync(lock.path, "utf8");
-  } catch {
-    return undefined;
-  }
-
   // Dispatch on the package-manager type (honoring detectLockFile's inference for
   // non-standard filenames) rather than re-enumerating filenames.
+  const requiredWorkspace = requireMembership ? subPath : "";
   let version: string | undefined;
   switch (lock.type) {
     case LockFileType.Npm:
       version = fromNpmLock(content, subPath);
       break;
     case LockFileType.Pnpm:
-      version = fromPnpmLock(content, subPath);
+      version = fromPnpmLock(content, subPath, Boolean(requiredWorkspace));
       break;
     case LockFileType.Yarn:
-      version = fromYarnLock(content);
+      version = fromYarnLock(content, requiredWorkspace);
       break;
     case LockFileType.Bun:
-      version = fromBunTextLock(content);
+      version = fromBunTextLock(content, requiredWorkspace);
       break;
     default:
       return undefined;
@@ -186,7 +206,7 @@ function fromNpmLock(content: string, subPath: string): string | undefined {
     // belongs to this package if it is a lockfile member that declares
     // vite-plus. Otherwise (a nested project absent from this lockfile) the root
     // version is unrelated, so fall back rather than install it.
-    if (!hasField(packages, subPath) || !npmPackageDeclaresVitePlus(packages[subPath])) {
+    if (!hasField(packages, subPath) || !declaresVitePlus(packages[subPath])) {
       return undefined;
     }
   }
@@ -194,10 +214,7 @@ function fromNpmLock(content: string, subPath: string): string | undefined {
   return top ?? stringField(json, "dependencies", PACKAGE_NAME, "version");
 }
 
-// Does an npm lockfile package node (packages["<subPath>"]) declare vite-plus in
-// its dependencies / devDependencies? Confirms the hoisted root install belongs
-// to this package.
-function npmPackageDeclaresVitePlus(node: unknown): boolean {
+function declaresVitePlus(node: unknown): boolean {
   for (const field of ["dependencies", "devDependencies"] as const) {
     if (hasField(node, field) && hasField(node[field], PACKAGE_NAME)) {
       return true;
@@ -209,7 +226,11 @@ function npmPackageDeclaresVitePlus(node: unknown): boolean {
 // pnpm: prefer the importer for the selected project (its exact resolved
 // version, possibly with a `(peer)` suffix); fall back to scanning the
 // `packages` keys for lockfiles without a matching importer.
-function fromPnpmLock(content: string, subPath: string): string | undefined {
+function fromPnpmLock(
+  content: string,
+  subPath: string,
+  requireImporter: boolean,
+): string | undefined {
   const { value: doc, text } = lastYamlDocument(content);
   if (!isObject(doc)) {
     return undefined;
@@ -222,6 +243,10 @@ function fromPnpmLock(content: string, subPath: string): string | undefined {
     // (undefined) rather than leaking another importer's or package's version.
     const key = subPath || ".";
     return hasField(importers, key) ? pnpmImporterVersion(importers[key]) : undefined;
+  }
+
+  if (requireImporter) {
+    return undefined;
   }
 
   // No importer data (old single-package lockfile): read top-level deps, then a
@@ -280,12 +305,36 @@ function pnpmImporterVersion(importer: unknown): string | undefined {
   return undefined;
 }
 
-// yarn (classic + berry): entry headers are unindented and contain `vite-plus@`;
-// the resolved version is on an indented `version "x"` / `version: x` line. yarn
-// lockfiles don't map workspaces to resolutions, so if more than one distinct
-// vite-plus version is present the selection is ambiguous — return undefined and
-// let the caller fall back rather than guess another workspace's version.
-function fromYarnLock(content: string): string | undefined {
+// A unique version in an ancestor lockfile does not establish membership.
+// Yarn Berry records workspace paths in resolutions. Yarn Classic has no
+// workspace records, so it cannot confirm a nested package.
+function yarnWorkspaceDeclaresVitePlus(content: string, subPath: string): boolean {
+  const { value } = lastYamlDocument(content);
+  return (
+    isObject(value) &&
+    Object.values(value).some(
+      (entry) =>
+        stringField(entry, "resolution")?.endsWith(`@workspace:${subPath}`) &&
+        declaresVitePlus(entry),
+    )
+  );
+}
+
+function bunWorkspaceDeclaresVitePlus(content: string, subPath: string): boolean {
+  const { value } = lastYamlDocument(content);
+  return (
+    hasField(value, "workspaces") &&
+    hasField(value.workspaces, subPath) &&
+    declaresVitePlus(value.workspaces[subPath])
+  );
+}
+
+// Yarn Classic and Berry use unindented headers and an indented version line.
+// Workspace membership alone cannot distinguish multiple locked versions.
+function fromYarnLock(content: string, requiredWorkspace: string): string | undefined {
+  if (requiredWorkspace && !yarnWorkspaceDeclaresVitePlus(content, requiredWorkspace)) {
+    return undefined;
+  }
   const versions = new Set<string>();
   const lines = content.split(LINE_BREAK_RE);
   for (let i = 0; i < lines.length; i++) {
@@ -307,7 +356,10 @@ function fromYarnLock(content: string): string | undefined {
 // bun.lock (text/JSONC): the `packages` map stores the resolved id as
 // `"vite-plus@0.2.1"`; the workspace specifier is `"vite-plus": "^0.2.0"` (no @).
 // Like yarn, a shared lockfile with more than one distinct version is ambiguous.
-function fromBunTextLock(content: string): string | undefined {
+function fromBunTextLock(content: string, requiredWorkspace: string): string | undefined {
+  if (requiredWorkspace && !bunWorkspaceDeclaresVitePlus(content, requiredWorkspace)) {
+    return undefined;
+  }
   const versions = new Set<string>();
   const re = /"vite-plus@(\d+\.\d+\.\d+[^"]*)"/g;
   for (let m = re.exec(content); m !== null; m = re.exec(content)) {

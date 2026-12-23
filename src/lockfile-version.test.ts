@@ -473,6 +473,49 @@ describe("tryResolveVitePlusVersionFromLockfile", () => {
     expect(debug).toHaveBeenCalledWith(expect.stringMatching(/bun\.lockb.*binary/s));
   });
 
+  it.each([
+    [
+      "yarn.lock",
+      [
+        '"app@workspace:packages/app":',
+        '  resolution: "app@workspace:packages/app"',
+        "  dependencies:",
+        '    vite-plus: "npm:^0.2.0"',
+        "",
+        '"vite-plus@npm:^0.2.0":',
+        "  version: 0.2.5",
+        '  resolution: "vite-plus@npm:0.2.5"',
+      ].join("\n"),
+    ],
+    [
+      "bun.lock",
+      `{
+        "workspaces": {
+          "packages/app": { "devDependencies": { "vite-plus": "^0.2.0", }, },
+        },
+        "packages": { "vite-plus": ["vite-plus@0.2.5", "", {}, "sha512-x"], },
+      }`,
+    ],
+  ])("checks the selected workspace in a shared %s", (file, content) => {
+    const lockPath = join("/repo", file);
+    vi.mocked(existsSync).mockReturnValue(true);
+    vi.mocked(readFileSync).mockReturnValue(content);
+    expect(tryResolveVitePlusVersionFromLockfile("/repo/packages/app", lockPath, "^0.2.0")).toBe(
+      "0.2.5",
+    );
+    expect(
+      tryResolveVitePlusVersionFromLockfile("/repo/packages/other", lockPath, "^0.2.0"),
+    ).toBeUndefined();
+  });
+
+  it("does not use a legacy pnpm root pin for an explicit nested package", () => {
+    vi.mocked(existsSync).mockReturnValue(true);
+    vi.mocked(readFileSync).mockReturnValue("dependencies:\n  vite-plus: 0.2.5\n");
+    const lockPath = join("/repo", "pnpm-lock.yaml");
+    expect(tryResolveVitePlusVersionFromLockfile("/repo/app", lockPath, "^0.2.0")).toBeUndefined();
+    expect(tryResolveVitePlusVersionFromLockfile("/repo", lockPath, "^0.2.0")).toBe("0.2.5");
+  });
+
   it("prefers a readable text bun.lock beside a binary bun.lockb", () => {
     readDirectory.mockReturnValue(["bun.lockb", "bun.lock"]);
     vi.mocked(existsSync).mockImplementation((p) => p === join("/repo", "bun.lock"));

@@ -35,6 +35,11 @@ interface Inputs {
   readonly cacheDependencyPath?: string;
 }
 
+interface VersionSpec {
+  version: string | undefined;
+  direct: boolean;
+}
+
 export interface VersionResolver {
   resolveVitePlusVersion: (inputs: Inputs, projectDir: string) => string;
   resolveVitePlusVersionFile: (filePath: string, baseDir?: string) => string;
@@ -66,14 +71,14 @@ export function createVersionResolver(context: ResolutionContext): VersionResolv
 
     return (
       tryResolveVitePlusVersionFromProject(projectDir) ??
-      tryResolveLockedVersion(projectDir, cacheDependencyPath) ??
+      tryAutoDetectLockedVersion(projectDir, cacheDependencyPath) ??
       "latest"
     );
   }
 
   // Require a direct dependency so we don't install a transitive dependency
   // or a version that belongs to another workspace package.
-  function tryResolveLockedVersion(
+  function tryAutoDetectLockedVersion(
     projectDir: string,
     cacheDependencyPath?: string,
   ): string | undefined {
@@ -117,26 +122,36 @@ export function createVersionResolver(context: ResolutionContext): VersionResolv
     return readVersionFile(filePath, resolvePath(filePath, baseDir || getWorkspaceDir()));
   }
 
-  function readVersionFile(filePath: string, fullPath: string): string {
+  function readVersionSpec(filePath: string, fullPath: string): VersionSpec {
     const filename = basename(fullPath);
-
-    let version: string | undefined;
+    if (filename === "package.json") {
+      return resolveFromPackageJson(fullPath);
+    }
     if (YAML_CATALOG_SOURCES.includes(filename)) {
-      version = catalogEntryFromYaml(fullPath, "default", `in default catalog of ${fullPath}`);
+      const version = catalogEntryFromYaml(
+        fullPath,
+        "default",
+        `in default catalog of ${fullPath}`,
+      );
       if (version === undefined) {
         throw new Error(`${PACKAGE_NAME} not found in default catalog of ${fullPath}`);
       }
-    } else if (filename === "package.json") {
-      version = resolveFromPackageJson(fullPath);
-    } else {
-      throw new Error(
-        `Unsupported version-file: ${filePath} (expected package.json, ${YAML_CATALOG_SOURCES.join(", ")})`,
-      );
+      return { version, direct: false };
     }
+    throw new Error(
+      `Unsupported version-file: ${filePath} (expected package.json, ${YAML_CATALOG_SOURCES.join(", ")})`,
+    );
+  }
 
+  function readVersionFile(
+    filePath: string,
+    fullPath: string,
+    resolveRange?: (range: string) => string | undefined,
+  ): string {
+    const spec = readVersionSpec(filePath, fullPath);
     // Trim first so a whitespace-only entry (e.g. a malformed catalog value) is
     // reported as "not found" rather than a confusing `Cannot use ""` later.
-    version = version?.trim();
+    let version = spec.version?.trim();
     if (!version) {
       throw new Error(`No ${PACKAGE_NAME} version found in ${filePath}`);
     }
@@ -145,10 +160,23 @@ export function createVersionResolver(context: ResolutionContext): VersionResolv
     // "0.2.0"), but only before a digit so v-prefixed dist-tags like "vnext" (or a
     // capitalized "V2beta") are preserved.
     version = version.replace(VERSION_PREFIX_RE, "");
-    assertInstallableVersion(version, filePath);
+    if (isInstallableVersion(version)) {
+      info(`Resolved ${DISPLAY_NAME} version '${version}' from ${filePath}`);
+      return version;
+    }
 
-    info(`Resolved ${DISPLAY_NAME} version '${version}' from ${filePath}`);
-    return version;
+    // Check the spec after expanding catalog references. A catalog can also
+    // point to a local package, which has no registry version to install.
+    if (spec.direct && resolveRange && isValidRange(version)) {
+      const locked = resolveRange(version);
+      if (locked) {
+        return locked;
+      }
+    }
+    throw new Error(
+      `Cannot use "${version}" resolved from ${filePath}: installation requires an exact version or ` +
+        `dist-tag. Pin an exact version or set the \`version\` input`,
+    );
   }
 
   // An absolute input can name the same checkout through a directory alias
@@ -180,19 +208,16 @@ export function createVersionResolver(context: ResolutionContext): VersionResolv
   ): string | undefined {
     const fullPath = resolveInputPath(filePath, baseDir);
     try {
-      return readVersionFile(filePath, fullPath);
-    } catch (error) {
-      if (basename(fullPath) === "package.json") {
-        // The manifest selects the workspace package, but both input paths
-        // are relative to working-directory.
-        const locked = tryResolveLockedVersion(
+      // The manifest selects the workspace package, but both input paths
+      // are relative to working-directory.
+      return readVersionFile(filePath, fullPath, (range) =>
+        tryResolveVitePlusVersionFromLockfile(
           dirname(fullPath),
           cacheDependencyPath ? resolveInputPath(cacheDependencyPath, baseDir) : undefined,
-        );
-        if (locked) {
-          return locked;
-        }
-      }
+          range,
+        ),
+      );
+    } catch (error) {
       warning(
         `Could not resolve the ${DISPLAY_NAME} version from version-file "${filePath}": ${
           error instanceof Error ? error.message : String(error)
@@ -224,7 +249,7 @@ export function createVersionResolver(context: ResolutionContext): VersionResolv
     }
   }
 
-  function resolveFromPackageJson(pkgPath: string): string | undefined {
+  function resolveFromPackageJson(pkgPath: string): VersionSpec {
     const content = readFile(pkgPath, "version-file");
 
     let pkg: unknown;
@@ -238,11 +263,14 @@ export function createVersionResolver(context: ResolutionContext): VersionResolv
     if (!spec) {
       // A directly-targeted package.json may itself declare the default catalog
       // (e.g. a bun workspace root) without listing vite-plus as a dependency.
-      return packageJsonCatalogEntry(pkg, "default", `in default catalog of ${pkgPath}`);
+      return {
+        version: packageJsonCatalogEntry(pkg, "default", `in default catalog of ${pkgPath}`),
+        direct: false,
+      };
     }
 
     if (spec.startsWith(CATALOG_PREFIX)) {
-      return resolveCatalogSpec(spec, dirname(pkgPath));
+      return { version: resolveCatalogSpec(spec, dirname(pkgPath)), direct: true };
     }
 
     if (spec.startsWith("workspace:")) {
@@ -251,7 +279,7 @@ export function createVersionResolver(context: ResolutionContext): VersionResolv
       );
     }
 
-    return spec;
+    return { version: spec, direct: true };
   }
 
   /**
@@ -429,12 +457,6 @@ function asVersion(entry: unknown, where?: string): string | undefined {
 }
 
 // npm rejects dist-tags that parse as semver ranges, even letter-only wildcards like "x".
-function assertInstallableVersion(version: string, filePath: string): void {
-  if (EXACT_VERSION_RE.test(version) || (DIST_TAG_RE.test(version) && !isValidRange(version))) {
-    return;
-  }
-  throw new Error(
-    `Cannot use "${version}" resolved from ${filePath}: installation requires an exact version or ` +
-      `dist-tag. Pin an exact version or set the \`version\` input`,
-  );
+function isInstallableVersion(version: string): boolean {
+  return EXACT_VERSION_RE.test(version) || (DIST_TAG_RE.test(version) && !isValidRange(version));
 }

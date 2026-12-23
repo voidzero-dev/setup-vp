@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vite-plus/test";
 import { readFileSync, readdirSync } from "node:fs";
 import { join, normalize, sep } from "node:path";
-import { warning } from "@actions/core";
+import { info, warning } from "@actions/core";
 import {
   resolveVitePlusVersion,
   resolveVitePlusVersionFile,
@@ -665,6 +665,13 @@ describe("resolveVitePlusVersion (precedence)", () => {
     "/workspace/pnpm-lock.yaml": "importers:\n  .:\n    devDependencies:\n      vite-plus: 0.2.5\n",
   };
 
+  function expectVersionFileFallback(versionFile = "package.json"): void {
+    expect(resolveVitePlusVersion({ ...baseInputs, versionFile }, "/workspace")).toBe("latest");
+    expect(warning).toHaveBeenCalledOnce();
+    expect(warning).toHaveBeenCalledWith(expect.stringContaining('Falling back to "latest"'));
+    expect(info).not.toHaveBeenCalledWith(expect.stringContaining("Resolved Vite+ version"));
+  }
+
   it.each([
     ["0.2.0", "0.2.0"],
     ["next", "next"],
@@ -678,6 +685,71 @@ describe("resolveVitePlusVersion (precedence)", () => {
 
     const inputs = { ...baseInputs, versionFile: "package.json" };
     expect(resolveVitePlusVersion(inputs, "/workspace")).toBe(expected);
+    expect(warning).not.toHaveBeenCalled();
+  });
+
+  it("rejects a locked version outside the range in the selected package.json", () => {
+    mockFiles({
+      ...pnpmFiles,
+      "/workspace/package.json": JSON.stringify({ devDependencies: { "vite-plus": "^0.2.6" } }),
+    });
+
+    expectVersionFileFallback();
+  });
+
+  it.each([
+    ["workspace:*", "0.0.0-use.local"],
+    ["file:./vendor/vite-plus", "1.2.3"],
+    ["^0.2.0", "0.3.3"],
+    [undefined, "0.2.5"],
+  ])("rejects the Yarn catalog entry %s with locked version %s", (spec, locked) => {
+    const descriptor = spec?.includes(":") ? spec : "npm:^0.2.0";
+    mockFiles({
+      "/workspace/package.json": JSON.stringify({ devDependencies: { "vite-plus": "catalog:" } }),
+      "/workspace/.yarnrc.yml": spec ? `catalog:\n  vite-plus: ${spec}\n` : "catalog: {}\n",
+      "/workspace/yarn.lock": `"vite-plus@${descriptor}":\n  version: ${locked}\n`,
+    });
+
+    expectVersionFileFallback();
+  });
+
+  it.each([
+    ["yarn.lock", "0.3.3"],
+    ["yarn.lock", "0.2.5"],
+    ["bun.lock", "0.3.3"],
+    ["bun.lock", "0.2.5"],
+  ])("ignores a parent project's %s pin of %s for an independent package", (file, version) => {
+    // Even an identical range cannot establish membership in the parent workspace.
+    const range = version === "0.2.5" ? "^0.2.0" : "^0.3.0";
+    const root = { dependencies: { "vite-plus": range } };
+    mockFiles({
+      "/workspace/package.json": JSON.stringify(root),
+      "/workspace/examples/app/package.json": JSON.stringify({
+        dependencies: { "vite-plus": "^0.2.0" },
+      }),
+      [`/workspace/${file}`]:
+        file === "yarn.lock"
+          ? `"vite-plus@npm:${range}":\n  version: ${version}\n`
+          : JSON.stringify({
+              workspaces: { "": root },
+              packages: { "vite-plus": [`vite-plus@${version}`, "", {}, "sha512-x"] },
+            }),
+    });
+
+    expectVersionFileFallback("examples/app/package.json");
+  });
+
+  it("uses a hoisted npm dependency declared by the selected workspace package", () => {
+    const app = { devDependencies: { "vite-plus": "^0.2.0" } };
+    mockFiles({
+      "/workspace/packages/app/package.json": JSON.stringify(app),
+      "/workspace/package-lock.json": JSON.stringify({
+        packages: { "packages/app": app, "node_modules/vite-plus": { version: "0.2.5" } },
+      }),
+    });
+
+    const inputs = { ...baseInputs, versionFile: "packages/app/package.json" };
+    expect(resolveVitePlusVersion(inputs, "/workspace")).toBe("0.2.5");
     expect(warning).not.toHaveBeenCalled();
   });
 
@@ -712,11 +784,18 @@ describe("resolveVitePlusVersion (precedence)", () => {
         "/workspace/app/yarn.lock": 'vite-plus@^0.2.0:\n  version "0.2.5"\n',
       });
 
-      const inputs = { ...baseInputs, versionFile: "app/package.json" };
-      expect(resolveVitePlusVersion(inputs, "/workspace")).toBe("latest");
-      expect(warning).toHaveBeenCalledOnce();
+      expectVersionFileFallback("app/package.json");
     },
   );
+
+  it("ignores a catalog range without a direct dependency in the selected package.json", () => {
+    mockFiles({
+      "/workspace/package.json": JSON.stringify({ catalog: { "vite-plus": "^0.2.0" } }),
+      "/workspace/bun.lock": JSON.stringify({ packages: { "vite-plus": ["vite-plus@0.2.5"] } }),
+    });
+
+    expectVersionFileFallback();
+  });
 
   it("does not use the lockfile for an explicit YAML catalog", () => {
     mockFiles({
@@ -724,10 +803,7 @@ describe("resolveVitePlusVersion (precedence)", () => {
       "/workspace/package.json": JSON.stringify({ devDependencies: { "vite-plus": "^0.2.0" } }),
     });
 
-    expect(
-      resolveVitePlusVersion({ ...baseInputs, versionFile: "pnpm-workspace.yaml" }, "/workspace"),
-    ).toBe("latest");
-    expect(warning).toHaveBeenCalledOnce();
+    expectVersionFileFallback("pnpm-workspace.yaml");
   });
 
   it.each(["package.json", "missing/package.json"])(
@@ -737,9 +813,7 @@ describe("resolveVitePlusVersion (precedence)", () => {
         "/workspace/package.json": JSON.stringify({ devDependencies: { "vite-plus": "^0.2.0" } }),
       });
 
-      expect(resolveVitePlusVersion({ ...baseInputs, versionFile }, "/workspace")).toBe("latest");
-      expect(warning).toHaveBeenCalledOnce();
-      expect(warning).toHaveBeenCalledWith(expect.stringMatching(/Falling back to "latest"/));
+      expectVersionFileFallback(versionFile);
     },
   );
 

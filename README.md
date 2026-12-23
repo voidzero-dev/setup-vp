@@ -143,9 +143,10 @@ steps:
       cache: true
 ```
 
-Set `version-file` to select a specific file. An explicit `package.json` uses
-the same rules as the default. If the action cannot resolve a version, it
-warns and uses `latest`.
+Set `version-file` to select a specific file. For an explicit `package.json`,
+the action uses a locked version only if it belongs to the selected package
+and satisfies its version range. This also applies to a range from a catalog.
+If the action cannot resolve a version, it warns once and uses `latest`.
 
 ```yaml
 steps:
@@ -159,9 +160,13 @@ steps:
 The action looks for a lockfile in the directory that contains `package.json`
 and then in each parent up to the workspace root. For example, with
 `version-file: packages/app/package.json`, it uses the version locked for
-`packages/app` in a shared pnpm or npm lockfile. Set `cache-dependency-path`
-to select a lockfile instead. The action resolves both relative paths from
-`working-directory`.
+`packages/app` in a shared pnpm or npm lockfile. An ancestor lockfile must
+identify the selected package. Yarn Classic does not record workspace
+membership, so a nested package needs its own `yarn.lock` or an explicit `version`.
+
+Set `cache-dependency-path` to select a lockfile. The action resolves both
+relative paths from `working-directory`. A lockfile in a child or sibling
+project cannot supply the version for an explicit `package.json`.
 
 Supported lockfiles are `pnpm-lock.yaml`, `package-lock.json`,
 `npm-shrinkwrap.json`, `yarn.lock`, and the text `bun.lock`. The action
