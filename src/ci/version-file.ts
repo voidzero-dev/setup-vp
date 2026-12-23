@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { isValidRange } from "verkit";
 import { parse as parseYaml } from "yaml";
 import { DISPLAY_NAME, PACKAGE_NAME } from "./types.js";
 import { hasField, stringField } from "./object.js";
@@ -405,16 +406,9 @@ function asVersion(entry: unknown, where?: string): string | undefined {
   throw new Error(`Invalid ${PACKAGE_NAME} entry${where ? ` ${where}` : ""}`);
 }
 
-// A resolved version must be installable straight off the npm registry: an exact
-// version (`major.minor.patch`, optionally with `-prerelease` / `+build`) or a
-// dist-tag (a name starting with a letter, e.g. "latest", "next", "vnext").
-// Everything else can't be resolved by the install script and must be rejected
-// with an actionable error rather than forwarded to a 404: operator ranges
-// (`^0.2.0`, `>=0.2.0`, `*`, `||`), marker-less ranges npm still treats as
-// ranges (partial `0.2` / `1`, x-ranges `0.2.x`), and non-registry aliases
-// (`npm:`, `git:`, `file:`, which fail the letter-led tag shape on `:` / `@`).
+// npm rejects dist-tags that parse as semver ranges, even letter-only wildcards like "x".
 function assertInstallableVersion(version: string, filePath: string): void {
-  if (EXACT_VERSION_RE.test(version) || DIST_TAG_RE.test(version)) {
+  if (EXACT_VERSION_RE.test(version) || (DIST_TAG_RE.test(version) && !isValidRange(version))) {
     return;
   }
   throw new Error(
