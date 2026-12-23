@@ -160,7 +160,7 @@ The workflow needs a public CircleCI test project and three settings in this rep
 
 ## Releasing
 
-Publish releases as Git tags, not as an npm package. Keep `package.json.version` aligned with the release tag. Consumers pin an exact tag such as `voidzero-dev/setup-vp@v1.23.2` or a commit SHA. Do not move the `v1` major tag, which is frozen at `v1.15.0`.
+Every release includes an annotated Git tag and a GitHub Release with a changelog. Generate, publish, and verify the changelog as part of the same release request. We do not publish an npm package. Consumers pin an exact tag such as `voidzero-dev/setup-vp@v1.23.2` or a commit SHA. Do not move the `v1` major tag, which is frozen at `v1.15.0`.
 
 1. Open a release PR. Set the upcoming version in `package.json`; use it as the source of truth for the release version. Update the release examples in `README.md` and this guide. Set these defaults to `v` followed by that version:
 
@@ -186,9 +186,48 @@ Publish releases as Git tags, not as an npm package. Keep `package.json.version`
    git status --short   # must be empty
    ```
 
-5. Create the new annotated version tag on the release PR's merge commit and push it. For example:
+5. Create the annotated tag from `package.json.version` on the release PR's merge commit and push it.
 
    ```bash
-   git tag -a v1.23.2 -m "v1.23.2"
-   git push origin v1.23.2
+   tag="v$(node -p 'require("./package.json").version')"
+   git tag -a "$tag" -m "$tag"
+   git push origin "$tag"
    ```
+
+6. Generate the changelog from the previous version tag through the new tag. Use GitHub's release notes as a starting point.
+
+   ```bash
+   git fetch origin --tags
+   previous=$(git describe --tags --abbrev=0 --match 'v*.*.*' "$tag^")
+   notes=$(mktemp)
+   gh api repos/{owner}/{repo}/releases/generate-notes \
+     -f tag_name="$tag" -f previous_tag_name="$previous" --jq .body > "$notes"
+   ```
+
+   Edit `$notes` to follow the [v1.23.0 format](https://github.com/voidzero-dev/setup-vp/releases/tag/v1.23.0).
+
+   - Start with short English paragraphs about user-visible changes and any steps users must take when upgrading.
+   - Under `## What's Changed`, include one bullet per merged PR in the range. Omit the release PR.
+   - Keep the description in plain text. Link only the author and PR in each bullet. For bot authors, link the full handle to the GitHub App profile.
+   - End with a `Full changelog` link to the comparison between the two exact tags.
+
+   ```markdown
+   ## What's Changed
+
+   - Resolve Vite+ wildcards from the lockfile by @jong-kyung in https://github.com/voidzero-dev/setup-vp/pull/246
+
+   [Full changelog](https://github.com/voidzero-dev/setup-vp/compare/<previous-tag>...<new-tag>)
+   ```
+
+7. Publish the GitHub Release on the existing tag. On a rerun, update the release notes in place.
+
+   ```bash
+   if gh release view "$tag" >/dev/null; then
+     gh release edit "$tag" --notes-file "$notes"
+   else
+     gh release create "$tag" --verify-tag --title "$tag" --notes-file "$notes"
+   fi
+   gh release view "$tag" --json url --jq .url
+   ```
+
+   Open the printed URL. Verify the published changelog, the author and PR links, and the comparison range before reporting the release as complete.
