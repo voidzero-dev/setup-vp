@@ -75,14 +75,24 @@ The temporary result is cleared before each installer attempt and removed after 
 
 Create two [GitHub Actions environments](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments) before enabling the credentialed workflows below. In each environment, allow deployments only from the `main` branch. Use required reviewers and prevent self-review for `gitlab-e2e`. If you require reviewers for `bundle-publish`, each automatic Renovate request waits for approval.
 
-| Environment      | Configuration                                                                                                                                           |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `gitlab-e2e`     | Set the environment secret `SETUP_VP_GITLAB_TRIGGER_TOKEN` to a dedicated GitLab test project trigger token.                                            |
-| `bundle-publish` | Give `setup-vp` access to the organization secrets `APP_ID` and `APP_PRIVATE_KEY`. The organization's GitHub App needs `contents: write` on `setup-vp`. |
+| Environment      | Configuration                                                                                                     |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `gitlab-e2e`     | Set the environment secret `SETUP_VP_GITLAB_TRIGGER_TOKEN` to a dedicated GitLab test project trigger token.      |
+| `bundle-publish` | No secrets. The publisher authenticates as the organization's GitHub App through workload federation (see below). |
 
 Keep the GitLab token in the `gitlab-e2e` environment and remove the old repository secret `GITLAB_TRIGGER_TOKEN` after migration.
 
-The `bundle-publish` environment restricts where the publisher job can run. Other workflows in the repository can still reference organization secrets. Only the publisher should use the App credentials. It requests a token limited to `contents: write` on this repository.
+The publisher authenticates as the organization's GitHub App with its Actions OIDC token, not a private key ([workload federation](https://docs.github.com/apps/creating-github-apps/registering-a-github-app/creating-a-workload-federation-policy-for-a-github-app), public preview). The App must be private to the `voidzero-dev` organization and needs `contents: write` on `setup-vp`. Set the repository variable `APP_CLIENT_ID` to the App's client ID, and add a workload federation policy to the App with these conditions:
+
+| Claim          | Value                                                                        |
+| -------------- | ---------------------------------------------------------------------------- |
+| `repository`   | `voidzero-dev/setup-vp`                                                      |
+| `workflow_ref` | `voidzero-dev/setup-vp/.github/workflows/publish-bundle.yml@refs/heads/main` |
+| `ref`          | `refs/heads/main`                                                            |
+| `event_name`   | `workflow_dispatch`                                                          |
+| `environment`  | `bundle-publish`                                                             |
+
+Remove `setup-vp` from the repositories that can read the organization secrets `APP_ID` and `APP_PRIVATE_KEY`. Then no other workflow, branch, or event in this repository can obtain an App token. The publisher requests a token limited to `contents: write` on this repository.
 
 ## GitLab End-to-End Tests
 
