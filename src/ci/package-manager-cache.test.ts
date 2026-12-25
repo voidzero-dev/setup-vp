@@ -11,13 +11,20 @@ vi.mock(import("node:child_process"), async (original) => ({
   execFileSync: vi.fn(),
 }));
 
+const REGISTRY_KEY = `r-${"0a".repeat(16)}`;
+const PIN_KEY = `p-${"1b".repeat(16)}`;
 let root: string;
 let env: NodeJS.ProcessEnv;
 function write(path: string, text = "fixture"): void {
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, text);
 }
-function fixture(name = "pnpm", platform: NodeJS.Platform = process.platform, version = "12.14.0") {
+function fixture(
+  name = "pnpm",
+  platform: NodeJS.Platform = process.platform,
+  version = "12.14.0",
+  directory = version,
+) {
   const toolchain = createToolchainCachePlan(
     { version: "1.3.0", nodeVersion: "24.22.0", projectDir: root },
     env,
@@ -32,7 +39,7 @@ function fixture(name = "pnpm", platform: NodeJS.Platform = process.platform, ve
         toolchain.data,
         "package_manager",
         name,
-        version,
+        directory,
         name,
         "bin",
         `${name}${platform === "win32" ? ".cmd" : ""}`,
@@ -83,6 +90,26 @@ describe("package manager cache selection", () => {
       expect(create()?.path).toBe(join(toolchain.data, "package_manager", name, "12.14.0"));
     },
   );
+  it.each([
+    ["linux", REGISTRY_KEY],
+    ["linux", PIN_KEY],
+    ["win32", REGISTRY_KEY],
+  ] as const)("selects only the %s installation keyed by %s", (platform, key) => {
+    const directory = join(".cache-v1/12.14.0", key);
+    const { create, toolchain } = fixture("pnpm", platform, "12.14.0", directory);
+    expect(create()?.path).toBe(join(toolchain.data, "package_manager/pnpm", directory));
+  });
+  it.each([
+    ".cache-v1/12.14.0",
+    ".cache-v1/12.14.0/r-0a",
+    `.cache-v1/12.14.0/x-${"0a".repeat(16)}`,
+    `.cache-v1/12.13.0/${REGISTRY_KEY}`,
+    `.cache-v2/12.14.0/${REGISTRY_KEY}`,
+    `12.14.0/${REGISTRY_KEY}`,
+  ])("skips the unsupported installation directory %s", (directory) => {
+    const { create } = fixture("pnpm", process.platform, "12.14.0", directory);
+    expect(create()).toBeUndefined();
+  });
   it.each([
     "latest",
     "default",
