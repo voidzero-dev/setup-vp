@@ -103,6 +103,8 @@ describe("package manager cache selection", () => {
     ".cache-v1/12.14.0",
     ".cache-v1/12.14.0/r-0a",
     `.cache-v1/12.14.0/x-${"0a".repeat(16)}`,
+    `.cache-v1/12.14.0/z${REGISTRY_KEY}`,
+    `.cache-v1/12.14.0/${REGISTRY_KEY}0`,
     `.cache-v1/12.13.0/${REGISTRY_KEY}`,
     `.cache-v2/12.14.0/${REGISTRY_KEY}`,
     `12.14.0/${REGISTRY_KEY}`,
