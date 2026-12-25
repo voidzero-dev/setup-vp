@@ -31,11 +31,18 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
         manager: ["pnpm@12.14.0", "yarn@1.22.22", "npm@11.6.2", "bun@1.4.2"]
+        vite-plus: ["1.3.0"]
+        include:
+          # Vite+ 1.11.1+ installs package managers in a registry-specific directory.
+          - { os: ubuntu-latest, manager: "pnpm@12.14.0", vite-plus: "1.12.0" }
+          - { os: macos-latest, manager: "pnpm@12.14.0", vite-plus: "1.12.0" }
+          - { os: windows-latest, manager: "pnpm@12.14.0", vite-plus: "1.12.0" }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     env:
       VP_PR_VERSION: ""
       TEST_PACKAGE_MANAGER: ${{ matrix.manager }}
+      TEST_VITE_PLUS_VERSION: ${{ matrix.vite-plus }}
     steps:
       - uses: taiki-e/checkout-action@7d1e50e93dc4fb3bba58f85018fadf77898aee8b # v1.4.2
       - name: Select a fresh installation directory
@@ -56,7 +63,7 @@ jobs:
         id: setup
         uses: $/.
         with:
-          version: "1.3.0"
+          version: ${{ matrix.vite-plus }}
           node-version: "22.23.1"
           working-directory: ${{ runner.temp }}/setup-vp-toolchain-project
           run-install: false
@@ -72,7 +79,7 @@ jobs:
         run: |
           test "$CACHE_HIT" = "false"
           test "$PM_CACHE_HIT" = "false"
-          test "$VP_VERSION" = "1.3.0"
+          test "$VP_VERSION" = "$TEST_VITE_PLUS_VERSION"
           test "$(node --version)" = "v22.23.1"
           vp_binary=vp
           if [ "$RUNNER_OS" = "Windows" ]; then vp_binary=vp.exe; fi
@@ -86,11 +93,18 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
         manager: ["pnpm@12.14.0", "yarn@1.22.22", "npm@11.6.2", "bun@1.4.2"]
+        vite-plus: ["1.3.0"]
+        include:
+          # Vite+ 1.11.1+ installs package managers in a registry-specific directory.
+          - { os: ubuntu-latest, manager: "pnpm@12.14.0", vite-plus: "1.12.0" }
+          - { os: macos-latest, manager: "pnpm@12.14.0", vite-plus: "1.12.0" }
+          - { os: windows-latest, manager: "pnpm@12.14.0", vite-plus: "1.12.0" }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     env:
       VP_PR_VERSION: ""
       TEST_PACKAGE_MANAGER: ${{ matrix.manager }}
+      TEST_VITE_PLUS_VERSION: ${{ matrix.vite-plus }}
     steps:
       - uses: taiki-e/checkout-action@7d1e50e93dc4fb3bba58f85018fadf77898aee8b # v1.4.2
       - name: Select a fresh installation directory
@@ -111,7 +125,7 @@ jobs:
         id: setup
         uses: $/.
         with:
-          version: "1.3.0"
+          version: ${{ matrix.vite-plus }}
           node-version: "22.23.1"
           working-directory: ${{ runner.temp }}/setup-vp-toolchain-project
           run-install: false
@@ -128,7 +142,7 @@ jobs:
         run: |
           test "$CACHE_HIT" = "true"
           test "$PM_CACHE_HIT" = "true"
-          test "$VP_VERSION" = "1.3.0"
+          test "$VP_VERSION" = "$TEST_VITE_PLUS_VERSION"
           test "$(node --version)" = "v22.23.1"
           vp_binary=vp
           if [ "$RUNNER_OS" = "Windows" ]; then vp_binary=vp.exe; fi
