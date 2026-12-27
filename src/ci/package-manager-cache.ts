@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lstatSync, realpathSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { normalize } from "verkit";
 import { z } from "zod/mini";
 import { readFileIfExists } from "./fs.js";
@@ -16,6 +16,8 @@ const PACKAGE_MANAGERS = {
   yarn: { binaries: ["yarn", "yarnpkg"], script: "yarn.js" },
   bun: { binaries: ["bun", "bunx"], script: undefined },
 } as const;
+// Vite+ 1.11.1+ separates installations by registry (r-) or integrity pin (p-).
+const INSTALL_KEY_RE = /^[rp]-[0-9a-f]{32}$/;
 export const PackageManagerCachePlanSchema = z.object({
   key: z.string(),
   name: z.enum(PACKAGE_MANAGER_NAMES),
@@ -63,15 +65,19 @@ export function createPackageManagerCachePlan(
   ) {
     return;
   }
-  const path = join(toolchain.data, "package_manager", name, version);
   const bin = stringField(manager, "bin_paths", name);
+  if (typeof bin !== "string" || !isAbsolute(bin)) {
+    return;
+  }
+  const versions = join(toolchain.data, "package_manager", name);
+  const installKey = basename(resolve(bin, "../../.."));
+  const path = INSTALL_KEY_RE.test(installKey)
+    ? join(versions, ".cache-v1", version, installKey)
+    : join(versions, version);
   const expected = join(path, name, "bin", name);
   // Vite+ reports .cmd until a native Windows manager is installed. Accept both
   // forms, but never cache system managers, bundled npm, or an unknown layout.
   const candidates = platform === "win32" ? [`${expected}.cmd`, `${expected}.exe`] : [expected];
-  if (typeof bin !== "string" || !isAbsolute(bin)) {
-    return;
-  }
   if (!candidates.some((candidate) => resolve(candidate) === resolve(bin))) {
     return;
   }
