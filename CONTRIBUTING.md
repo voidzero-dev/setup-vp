@@ -160,7 +160,7 @@ The workflow needs a public CircleCI test project and three settings in this rep
 
 ## Releasing
 
-Every release includes an annotated Git tag and a GitHub Release with a changelog. Generate, publish, and verify the changelog as part of the same release request. We do not publish an npm package. Consumers pin an exact tag such as `voidzero-dev/setup-vp@v1.23.2` or a commit SHA. Do not move the `v1` major tag, which is frozen at `v1.15.0`.
+Every release includes an annotated Git tag and a GitHub Release with a changelog. Generate, publish, and verify the changelog as part of the same release request. We do not publish an npm package. Consumers pin an exact tag such as `voidzero-dev/setup-vp@v1.23.3` or a commit SHA. Do not move the `v1` major tag, which is frozen at `v1.15.0`.
 
 1. Open a release PR. Set the upcoming version in `package.json`; use it as the source of truth for the release version. Update the release examples in `README.md` and this guide. Set these defaults to `v` followed by that version:
 
