@@ -114,6 +114,34 @@ describe("portable installer shell selection", () => {
   });
 });
 
+describe("portable installer retries", () => {
+  it("retries the pinned sources before using the latest installer", async () => {
+    const pinned = "https://raw.githubusercontent.com/voidzero-dev/vite-plus/v0.2.9";
+    const logWarningFn = vi.fn<(message: string) => void>();
+    const sleep = vi.fn<(ms: number) => Promise<void>>().mockResolvedValue(undefined);
+    const runInstall = vi.fn((url: string) => (url.includes("v0.2.9") ? 1 : 0));
+    await installVitePlus("0.2.9", {
+      ...options,
+      platform: "linux",
+      env: { PATH: "" },
+      logWarningFn,
+      runInstall,
+      sleep,
+    });
+
+    expect(runInstall).toHaveBeenCalledTimes(5);
+    expect(sleep.mock.calls).toEqual([[2000], [2000], [2000], [2000]]);
+    const warnings = logWarningFn.mock.calls.map(([message]) => message);
+    expect(warnings).toHaveLength(5);
+    expect(warnings[0]).toBe(
+      `setup-vp: Failed to install Vite+ from ${pinned}/packages/cli/install.sh (exit code 1). Retrying in 2000ms... (attempt 2/8)`,
+    );
+    expect(warnings[4]).toBe(
+      "setup-vp: Could not fetch the install script pinned to Vite+@0.2.9. Falling back to the latest install script. The latest script may not be compatible with 0.2.9.",
+    );
+  });
+});
+
 describe("portable installer PATH", () => {
   it.each([false, true])(
     "exports fallback shims after system tools (main bin already present: %s)",
