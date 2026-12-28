@@ -1,8 +1,6 @@
 import { info, warning, addPath, exportVariable } from "@actions/core";
 import { exec } from "@actions/exec";
 import { delimiter, join } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
-import { getInstallScriptUrls } from "./ci/install-script-urls.js";
 import {
   appendFallbackBinToPath,
   getInstallScriptCommand,
@@ -16,14 +14,9 @@ import { getConfiguredProjectDir, getVitePlusHome } from "./utils.js";
 import { findReusableVitePlus } from "./reuse-viteplus.js";
 import { createInstallerNodeContext } from "./ci/installer-node.js";
 import { createInstallerEnvironment } from "./ci/installer-env.js";
+import { runInstallerWithRetry } from "./ci/installer-retry.js";
 import type { ToolchainCachePlan } from "./ci/toolchain-cache.js";
 import { bootstrapToolchain } from "./bootstrap-toolchain.js";
-
-// Try each group's URLs in order, for up to N rounds per group (max attempts
-// per group = rounds * URLs). Two rounds × two URLs = 4 attempts, ~1 minute
-// worst case per group.
-const INSTALL_MAX_ROUNDS = 2;
-const INSTALL_RETRY_DELAY_MS = 2000;
 
 export async function installVitePlus(
   inputs: Inputs,
@@ -50,41 +43,6 @@ export async function installVitePlus(
   );
   const { env, dirsFile } = createInstallerEnvironment(version, process.env, nodeContext.env);
 
-  // Prefer the install script pinned to the requested version's git ref. Fall
-  // back to the latest script only after all pinned sources fail (see
-  // ci/install-script-urls.ts for the rationale).
-  const { pinned, latest } = getInstallScriptUrls(version);
-  const totalUrls = pinned.length + latest.length;
-  const maxAttempts = INSTALL_MAX_ROUNDS * totalUrls;
-  let failureReason = "";
-  let attempt = 0;
-
-  const tryUrls = async (urls: Array<string>): Promise<boolean> => {
-    for (let round = 0; round < INSTALL_MAX_ROUNDS; round++) {
-      for (const url of urls) {
-        attempt++;
-        try {
-          nodeContext.reset();
-          const exitCode = await runInstallCommand(url, env, projectDir);
-          if (exitCode === 0) {
-            return true;
-          }
-          failureReason = `exit code ${exitCode}`;
-        } catch (error) {
-          failureReason = error instanceof Error ? error.message : String(error);
-        }
-
-        if (attempt < maxAttempts) {
-          warning(
-            `Failed to install ${DISPLAY_NAME} from ${url} (${failureReason}). Retrying in ${INSTALL_RETRY_DELAY_MS}ms... (attempt ${attempt + 1}/${maxAttempts})`,
-          );
-          await sleep(INSTALL_RETRY_DELAY_MS);
-        }
-      }
-    }
-    return false;
-  };
-
   try {
     if (cachedToolchain?.version === version) {
       try {
@@ -99,24 +57,15 @@ export async function installVitePlus(
         warning(`Cached native setup failed; using the installer: ${String(error)}`);
       }
     }
-    if (pinned.length > 0) {
-      if (await tryUrls(pinned)) {
-        ensureVitePlusBinInPath(version, dirsFile);
-        return nodeContext.resolvedVersion();
-      }
-      warning(
-        `Could not fetch the install script pinned to ${DISPLAY_NAME}@${version}. Falling back to the latest install script. The latest script may not be compatible with ${version}.`,
-      );
-    }
-
-    if (await tryUrls(latest)) {
-      ensureVitePlusBinInPath(version, dirsFile);
-      return nodeContext.resolvedVersion();
-    }
-
-    throw new Error(
-      `Failed to install ${DISPLAY_NAME} after ${maxAttempts} attempts across ${totalUrls} URL(s): ${failureReason}`,
-    );
+    await runInstallerWithRetry(version, {
+      attempt: (url) => {
+        nodeContext.reset();
+        return runInstallCommand(url, env, projectDir);
+      },
+      warn: warning,
+    });
+    ensureVitePlusBinInPath(version, dirsFile);
+    return nodeContext.resolvedVersion();
   } finally {
     if (dirsFile) {
       removeVitePlusDirsFile(dirsFile);
