@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Install the project without a network, so only the restored cache can supply the packages.
 set -euo pipefail
 
 args=(--frozen-lockfile)
