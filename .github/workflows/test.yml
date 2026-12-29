@@ -786,134 +786,90 @@ jobs:
           fi
           echo "OK: ${{ matrix.scenario }} resolved to $ACTUAL"
 
-  test-cache-pnpm:
+  test-dependency-cache-save:
+    name: Save dependency cache (${{ matrix.manager }})
     strategy:
       fail-fast: false
       matrix:
-        cache-save: [true, false]
+        include:
+          - { name: npm, manager: "npm@11.6.2", lockfile: package-lock.json }
+          - { name: pnpm, manager: "pnpm@12.14.0", lockfile: pnpm-lock.yaml }
+          - { name: yarn, manager: "yarn@1.22.22", lockfile: yarn.lock }
+          - { name: bun, manager: "bun@1.4.2", lockfile: bun.lock }
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Each matrix job sets only its own output. A restore job that runs again without its save
+    # job still finds the cache of the attempt that saved it.
+    outputs:
+      npm: ${{ matrix.name == 'npm' && github.run_attempt || '' }}
+      pnpm: ${{ matrix.name == 'pnpm' && github.run_attempt || '' }}
+      yarn: ${{ matrix.name == 'yarn' && github.run_attempt || '' }}
+      bun: ${{ matrix.name == 'bun' && github.run_attempt || '' }}
+    env:
+      TEST_PACKAGE_MANAGER: ${{ matrix.manager }}
+      TEST_LOCKFILE: ${{ matrix.lockfile }}
+      TEST_CACHE_ATTEMPT: ${{ github.run_attempt }}
     steps:
       - uses: taiki-e/checkout-action@7d1e50e93dc4fb3bba58f85018fadf77898aee8b # v1.4.2
 
-      - name: Create test project with pnpm-lock.yaml
-        run: |
-          mkdir -p test-project
-          cd test-project
-          echo '{"name":"test-project","private":true}' > package.json
-          touch pnpm-lock.yaml
+      - name: Create a project with a dependency
+        run: test/dependency-cache/prepare.sh
 
-      - name: Setup Vite+ with pnpm cache (cache-save=${{ matrix.cache-save }})
-        uses: $/.
+      # The post step saves the cache that the restore job uses on another runner.
+      - name: Install the dependency and save the cache
         id: setup
-        with:
-          run-install: false
-          cache: true
-          cache-save: ${{ matrix.cache-save }}
-          cache-dependency-path: test-project/pnpm-lock.yaml
-
-      - name: Verify installation
-        shell: bash
-        env:
-          INSTALLED_VERSION: ${{ steps.setup.outputs.version }}
-          CACHE_HIT: ${{ steps.setup.outputs.cache-hit }}
-        run: |
-          vp --version
-          echo "Installed version: $INSTALLED_VERSION"
-          echo "Cache hit: $CACHE_HIT"
-
-  test-cache-npm:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: taiki-e/checkout-action@7d1e50e93dc4fb3bba58f85018fadf77898aee8b # v1.4.2
-
-      - name: Create test project with package-lock.json
-        run: |
-          mkdir -p test-project
-          cd test-project
-          echo '{"name":"test-project","private":true}' > package.json
-          echo '{"name":"test-project","lockfileVersion":3}' > package-lock.json
-
-      - name: Setup Vite+ with npm cache
         uses: $/.
-        id: setup
         with:
-          run-install: false
+          working-directory: test-project
+          run-install: |
+            - args: ['--frozen-lockfile']
           cache: true
-          cache-dependency-path: test-project/package-lock.json
 
-      - name: Verify installation
-        shell: bash
+      - name: Check that no other cache matched
         env:
-          INSTALLED_VERSION: ${{ steps.setup.outputs.version }}
           CACHE_HIT: ${{ steps.setup.outputs.cache-hit }}
-        run: |
-          vp --version
-          echo "Installed version: $INSTALLED_VERSION"
-          echo "Cache hit: $CACHE_HIT"
+        run: test "$CACHE_HIT" = "false"
 
-  test-cache-yarn:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: taiki-e/checkout-action@7d1e50e93dc4fb3bba58f85018fadf77898aee8b # v1.4.2
-
-      - name: Create test project with yarn.lock
-        run: |
-          mkdir -p test-project
-          cd test-project
-          echo '{"name":"test-project","private":true}' > package.json
-          touch yarn.lock
-
-      - name: Setup Vite+ with yarn cache
-        uses: $/.
-        id: setup
-        with:
-          run-install: false
-          cache: true
-          cache-dependency-path: test-project/yarn.lock
-
-      - name: Verify installation
-        shell: bash
-        env:
-          INSTALLED_VERSION: ${{ steps.setup.outputs.version }}
-          CACHE_HIT: ${{ steps.setup.outputs.cache-hit }}
-        run: |
-          vp --version
-          echo "Installed version: $INSTALLED_VERSION"
-          echo "Cache hit: $CACHE_HIT"
-
-  test-cache-bun:
+  test-dependency-cache-restore:
+    name: Restore dependency cache (${{ matrix.manager }})
+    needs: test-dependency-cache-save
     strategy:
       fail-fast: false
       matrix:
-        lockfile: [bun.lock, bun.lockb]
+        include:
+          - { name: npm, manager: "npm@11.6.2", lockfile: package-lock.json }
+          - { name: pnpm, manager: "pnpm@12.14.0", lockfile: pnpm-lock.yaml }
+          - { name: yarn, manager: "yarn@1.22.22", lockfile: yarn.lock }
+          - { name: bun, manager: "bun@1.4.2", lockfile: bun.lock }
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TEST_PACKAGE_MANAGER: ${{ matrix.manager }}
+      TEST_LOCKFILE: ${{ matrix.lockfile }}
+      TEST_CACHE_ATTEMPT: ${{ needs.test-dependency-cache-save.outputs[matrix.name] }}
     steps:
       - uses: taiki-e/checkout-action@7d1e50e93dc4fb3bba58f85018fadf77898aee8b # v1.4.2
 
-      - name: Create test project with ${{ matrix.lockfile }}
-        run: |
-          mkdir -p test-project
-          cd test-project
-          echo '{"name":"test-project","private":true}' > package.json
-          touch ${{ matrix.lockfile }}
+      - name: Create a project with a dependency
+        run: test/dependency-cache/prepare.sh
 
-      - name: Setup Vite+ with bun cache (${{ matrix.lockfile }})
-        uses: $/.
+      - name: Restore the cache without installing
         id: setup
+        uses: $/.
         with:
+          working-directory: test-project
           run-install: false
           cache: true
-          cache-dependency-path: test-project/${{ matrix.lockfile }}
+          cache-save: false
 
-      - name: Verify installation
-        shell: bash
+      - name: Check the cache result
         env:
-          INSTALLED_VERSION: ${{ steps.setup.outputs.version }}
           CACHE_HIT: ${{ steps.setup.outputs.cache-hit }}
-        run: |
-          vp --version
-          echo "Installed version: $INSTALLED_VERSION"
-          echo "Cache hit: $CACHE_HIT"
+        run: test "$CACHE_HIT" = "true"
+
+      - name: Install from the cache without a network
+        working-directory: test-project
+        run: '"$GITHUB_WORKSPACE/test/dependency-cache/verify.sh"'
 
   test-vp-exec:
     strategy:
