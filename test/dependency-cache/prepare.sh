@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# The cache paths are part of the cache identity. A home directory for this workflow attempt
-# keeps the restore job from passing with a cache that an earlier attempt or run saved.
-home="$RUNNER_TEMP/setup-vp-cache-home-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+# The cache paths are part of the cache identity. A home directory for the attempt that saves
+# the cache keeps the restore job from passing with a cache of an earlier attempt or run.
+home="$RUNNER_TEMP/setup-vp-cache-home-$GITHUB_RUN_ID-${TEST_CACHE_ATTEMPT:?}"
 # The action hashes only lockfiles inside the workspace.
 project="$GITHUB_WORKSPACE/test-project"
 mkdir -p "$home" "$project"

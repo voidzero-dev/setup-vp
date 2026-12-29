@@ -792,15 +792,23 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { manager: "npm@11.6.2", lockfile: package-lock.json }
-          - { manager: "pnpm@12.14.0", lockfile: pnpm-lock.yaml }
-          - { manager: "yarn@1.22.22", lockfile: yarn.lock }
-          - { manager: "bun@1.4.2", lockfile: bun.lock }
+          - { name: npm, manager: "npm@11.6.2", lockfile: package-lock.json }
+          - { name: pnpm, manager: "pnpm@12.14.0", lockfile: pnpm-lock.yaml }
+          - { name: yarn, manager: "yarn@1.22.22", lockfile: yarn.lock }
+          - { name: bun, manager: "bun@1.4.2", lockfile: bun.lock }
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # Each matrix job sets only its own output. A restore job that runs again without its save
+    # job still finds the cache of the attempt that saved it.
+    outputs:
+      npm: ${{ matrix.name == 'npm' && github.run_attempt || '' }}
+      pnpm: ${{ matrix.name == 'pnpm' && github.run_attempt || '' }}
+      yarn: ${{ matrix.name == 'yarn' && github.run_attempt || '' }}
+      bun: ${{ matrix.name == 'bun' && github.run_attempt || '' }}
     env:
       TEST_PACKAGE_MANAGER: ${{ matrix.manager }}
       TEST_LOCKFILE: ${{ matrix.lockfile }}
+      TEST_CACHE_ATTEMPT: ${{ github.run_attempt }}
     steps:
       - uses: taiki-e/checkout-action@7d1e50e93dc4fb3bba58f85018fadf77898aee8b # v1.4.2
 
@@ -829,15 +837,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { manager: "npm@11.6.2", lockfile: package-lock.json }
-          - { manager: "pnpm@12.14.0", lockfile: pnpm-lock.yaml }
-          - { manager: "yarn@1.22.22", lockfile: yarn.lock }
-          - { manager: "bun@1.4.2", lockfile: bun.lock }
+          - { name: npm, manager: "npm@11.6.2", lockfile: package-lock.json }
+          - { name: pnpm, manager: "pnpm@12.14.0", lockfile: pnpm-lock.yaml }
+          - { name: yarn, manager: "yarn@1.22.22", lockfile: yarn.lock }
+          - { name: bun, manager: "bun@1.4.2", lockfile: bun.lock }
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
       TEST_PACKAGE_MANAGER: ${{ matrix.manager }}
       TEST_LOCKFILE: ${{ matrix.lockfile }}
+      TEST_CACHE_ATTEMPT: ${{ needs.test-dependency-cache-save.outputs[matrix.name] }}
     steps:
       - uses: taiki-e/checkout-action@7d1e50e93dc4fb3bba58f85018fadf77898aee8b # v1.4.2
 
