@@ -209,6 +209,7 @@ describe("bundle rebuild credential isolation", () => {
       actions: "read",
       contents: "read",
       "pull-requests": "read",
+      "id-token": "write",
     });
     expect(commitSteps.map((step) => step.uses?.split("@")[0])).toEqual([
       "actions/github-script",
@@ -226,8 +227,8 @@ describe("bundle rebuild credential isolation", () => {
     });
     expect(buildSteps.at(-1)!.with!.name).toBe("rebuilt-bundles-${{ github.run_attempt }}");
     expect(commitSteps[3].with).toEqual({
-      "client-id": "${{ secrets.APP_ID }}",
-      "private-key": "${{ secrets.APP_PRIVATE_KEY }}",
+      // No private key: the App's workload federation policy trusts this job's OIDC token.
+      "client-id": "${{ vars.APP_CLIENT_ID }}",
       repositories: "${{ github.event.repository.name }}",
       "permission-contents": "write",
     });
