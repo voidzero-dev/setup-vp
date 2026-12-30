@@ -25,7 +25,25 @@ env:
   VP_PR_VERSION: ${{ github.event.inputs.pr_version }}
 
 jobs:
+  prepare-toolchain-cache:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      # Re-running only the failed jobs keeps this output, so the hit jobs still find the caches.
+      attempt: ${{ github.run_attempt }}
+      vite-plus: ${{ steps.vite-plus.outputs.version }}
+    steps:
+      - uses: taiki-e/checkout-action@7d1e50e93dc4fb3bba58f85018fadf77898aee8b # v1.4.2
+      # Renovate updates this version, so each Vite+ update runs the cache tests with it.
+      - name: Read the current Vite+ version
+        id: vite-plus
+        run: |
+          version=$(sed -n 's/^  vite-plus: //p' pnpm-workspace.yaml)
+          grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?' <<< "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
   test-toolchain-cache-miss:
+    needs: prepare-toolchain-cache
     strategy:
       fail-fast: false
       matrix:
@@ -33,16 +51,22 @@ jobs:
         manager: ["pnpm@12.14.0", "yarn@1.22.22", "npm@11.6.2", "bun@1.4.2"]
         vite-plus: ["1.3.0"]
         include:
-          # Vite+ 1.11.1+ installs package managers in a registry-specific directory.
-          - { os: ubuntu-latest, manager: "pnpm@12.14.0", vite-plus: "1.12.0" }
-          - { os: macos-latest, manager: "pnpm@12.14.0", vite-plus: "1.12.0" }
-          - { os: windows-latest, manager: "pnpm@12.14.0", vite-plus: "1.12.0" }
+          - os: ubuntu-latest
+            manager: "pnpm@12.14.0"
+            vite-plus: ${{ needs.prepare-toolchain-cache.outputs.vite-plus }}
+          - os: macos-latest
+            manager: "pnpm@12.14.0"
+            vite-plus: ${{ needs.prepare-toolchain-cache.outputs.vite-plus }}
+          - os: windows-latest
+            manager: "pnpm@12.14.0"
+            vite-plus: ${{ needs.prepare-toolchain-cache.outputs.vite-plus }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     env:
       VP_PR_VERSION: ""
       TEST_PACKAGE_MANAGER: ${{ matrix.manager }}
       TEST_VITE_PLUS_VERSION: ${{ matrix.vite-plus }}
+      TEST_CACHE_ATTEMPT: ${{ needs.prepare-toolchain-cache.outputs.attempt }}
     steps:
       - uses: taiki-e/checkout-action@7d1e50e93dc4fb3bba58f85018fadf77898aee8b # v1.4.2
       - name: Select a fresh installation directory
@@ -52,7 +76,7 @@ jobs:
           import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
           import { join } from "node:path";
           // Both jobs use the same absolute paths, but separate fresh runners.
-          const home = join(process.env.RUNNER_TEMP, `setup-vp-toolchain-${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT}-${process.env.TEST_PACKAGE_MANAGER}`);
+          const home = join(process.env.RUNNER_TEMP, `setup-vp-toolchain-${process.env.GITHUB_RUN_ID}-${process.env.TEST_CACHE_ATTEMPT}-${process.env.TEST_PACKAGE_MANAGER}`);
           if (existsSync(home)) throw new Error("Expected a fresh installation");
           appendFileSync(process.env.GITHUB_ENV, `VP_HOME=${home}\n`);
           const project = join(process.env.RUNNER_TEMP, "setup-vp-toolchain-project");
@@ -87,7 +111,7 @@ jobs:
           "$vp_binary" install --ignore-scripts
 
   test-toolchain-cache-hit:
-    needs: test-toolchain-cache-miss
+    needs: [prepare-toolchain-cache, test-toolchain-cache-miss]
     strategy:
       fail-fast: false
       matrix:
@@ -95,16 +119,22 @@ jobs:
         manager: ["pnpm@12.14.0", "yarn@1.22.22", "npm@11.6.2", "bun@1.4.2"]
         vite-plus: ["1.3.0"]
         include:
-          # Vite+ 1.11.1+ installs package managers in a registry-specific directory.
-          - { os: ubuntu-latest, manager: "pnpm@12.14.0", vite-plus: "1.12.0" }
-          - { os: macos-latest, manager: "pnpm@12.14.0", vite-plus: "1.12.0" }
-          - { os: windows-latest, manager: "pnpm@12.14.0", vite-plus: "1.12.0" }
+          - os: ubuntu-latest
+            manager: "pnpm@12.14.0"
+            vite-plus: ${{ needs.prepare-toolchain-cache.outputs.vite-plus }}
+          - os: macos-latest
+            manager: "pnpm@12.14.0"
+            vite-plus: ${{ needs.prepare-toolchain-cache.outputs.vite-plus }}
+          - os: windows-latest
+            manager: "pnpm@12.14.0"
+            vite-plus: ${{ needs.prepare-toolchain-cache.outputs.vite-plus }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     env:
       VP_PR_VERSION: ""
       TEST_PACKAGE_MANAGER: ${{ matrix.manager }}
       TEST_VITE_PLUS_VERSION: ${{ matrix.vite-plus }}
+      TEST_CACHE_ATTEMPT: ${{ needs.prepare-toolchain-cache.outputs.attempt }}
     steps:
       - uses: taiki-e/checkout-action@7d1e50e93dc4fb3bba58f85018fadf77898aee8b # v1.4.2
       - name: Select a fresh installation directory
@@ -114,7 +144,7 @@ jobs:
           import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
           import { join } from "node:path";
           // Both jobs use the same absolute paths, but separate fresh runners.
-          const home = join(process.env.RUNNER_TEMP, `setup-vp-toolchain-${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT}-${process.env.TEST_PACKAGE_MANAGER}`);
+          const home = join(process.env.RUNNER_TEMP, `setup-vp-toolchain-${process.env.GITHUB_RUN_ID}-${process.env.TEST_CACHE_ATTEMPT}-${process.env.TEST_PACKAGE_MANAGER}`);
           if (existsSync(home)) throw new Error("Expected a fresh installation");
           appendFileSync(process.env.GITHUB_ENV, `VP_HOME=${home}\n`);
           const project = join(process.env.RUNNER_TEMP, "setup-vp-toolchain-project");
@@ -1149,7 +1179,7 @@ jobs:
             echo "::error::sfw failed to block lodahs on ${{ matrix.os }} — install exited 0"
             exit 1
           fi
-          if ! printf '%s' "$OUTPUT" | grep -qF -- "blocked npm package: name: lodahs"; then
+          if ! grep -qF -- "blocked npm package: name: lodahs" <<< "$OUTPUT"; then
             echo "::error::sfw vp install exited $CODE on ${{ matrix.os }} but the lodahs block-line was not in the output — likely failed for a non-sfw reason (canary delisted, network blip, vp crash, or sfw output format changed). Swap the canary if Socket has delisted lodahs, or update the marker grep if sfw's block-line format changed."
             exit 1
           fi
@@ -1223,7 +1253,7 @@ jobs:
             echo "::error::composed sfw failed to block lodahs — install exited 0"
             exit 1
           fi
-          if ! printf '%s' "$OUTPUT" | grep -qF -- "blocked npm package: name: lodahs"; then
+          if ! grep -qF -- "blocked npm package: name: lodahs" <<< "$OUTPUT"; then
             echo "::error::composed sfw vp install exited $CODE but the lodahs block-line was not in the output (canary delisted, network blip, or sfw output format changed)."
             exit 1
           fi
@@ -1366,4 +1396,10 @@ jobs:
 
       - name: Verify dist is up to date
         run: |
-          git diff --exit-code dist/ || (echo "dist/ is out of date. Run 'vp run build' and commit." && exit 1)
+          # Unlike git diff, git status also reports a bundle that was never committed.
+          changes=$(git status --porcelain -- dist/)
+          if [ -n "$changes" ]; then
+            echo "$changes"
+            echo "::error::dist/ is out of date. Run 'vp run build' and commit."
+            exit 1
+          fi
