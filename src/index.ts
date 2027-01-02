@@ -108,7 +108,6 @@ async function printViteVersion(cwd: string): Promise<string> {
 
     // Extract the installed global version for output (e.g. "vp v0.2.0" -> "0.2.0")
     const version = parseInstalledVpVersion(versionOutput);
-    saveState(State.InstalledVersion, version);
     setOutput(Outputs.Version, version);
     return versionOutput;
   } catch (error) {
