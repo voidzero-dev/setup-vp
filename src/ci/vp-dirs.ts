@@ -75,11 +75,6 @@ export function removeVitePlusDirsFile(filePath: string): void {
   rmSync(filePath, { force: true });
 }
 
-export function readVitePlusDirs(filePath: string): VitePlusDirs | undefined {
-  const output = readFileIfExists(filePath);
-  return output === undefined ? undefined : parseVitePlusDirs(output);
-}
-
 export function resolveVitePlusBinDirs(
   requestedVersion: string,
   dirsFile: string | undefined,
